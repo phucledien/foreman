@@ -39,7 +39,7 @@ The driver closes a merged ticket's agents itself, and those of a ticket it hand
 
 ## A worktree left behind
 
-`kept <id> worktree` in `loop.log` means the ticket was merged but `git worktree remove` refused its worktree, most often for changed or untracked files. Look at what is there (`git -C .claude/worktrees/<slug> status`), save what matters, then remove it yourself. `kept branch` means the local branch is not at the merged head, so it may hold commits that were never pushed: read `git log origin/main..<branch>` before you delete it. A ticket closed without a merge keeps its worktree and branch on purpose.
+`kept <id> worktree` in `loop.log` means the ticket was merged but `git worktree remove` refused its worktree, most often for changed or untracked files. Look at what is there (`git -C .claude/worktrees/<slug> status`), save what matters, then remove it yourself. `kept branch` means the local branch is not at the merged head. Either it holds commits that were never pushed, or the PR was refreshed on GitHub (an "Update branch" merge) and the local branch is only behind: `git log origin/<branch>..<branch>` prints nothing in the second case, and `git log origin/main..<branch>` shows what a branch whose remote is gone still holds. Delete it yourself once you have read that. A ticket closed without a merge keeps its worktree and branch on purpose.
 
 ## A Ready ticket does not start
 

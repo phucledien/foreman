@@ -323,7 +323,7 @@ def sweep(h):
 
 
 def touches_of(body):
-    m = re.search(r"^#{2,3}[ \t]*Touches[ \t]*\n(.*?)(?=^#{2,3}[ \t]|\Z)", body or "", re.M | re.S)
+    m = re.search(r"^#{2,3}[ \t]*Touches[ \t]*\r?\n(.*?)(?=^#{2,3}[ \t]|\Z)", body or "", re.M | re.S)
     out = []
     for raw in re.split(r"[\s,]+", m.group(1) if m else ""):
         p = raw.strip("`").rstrip("*")

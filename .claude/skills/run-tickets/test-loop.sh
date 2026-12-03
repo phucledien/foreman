@@ -523,6 +523,39 @@ printf 'Ready (1)\n  #50  TK-50 Add the thing to the deck\n' >"$F/board.list"
 pass_at "$T0"
 check "start: a ticket whose issue cannot be read is not started on this pass" [ "$(started TK-50)" = 0 ]
 
+reset src/a.swift
+echo 0 >"$F/busy"
+hold "src/app/"
+printf 'Ready (1)\n  #50  TK-50 Add the thing to the deck\n' >"$F/board.list"
+serve issues/50 '{"labels":[],"body":"### Goal\r\n\r\nx\r\n\r\n### Touches\r\n\r\nsrc/app/login.swift\r\n\r\n### Notes\r\n\r\nnone"}'
+pass_at "$T0"
+check "overlap: an issue body with CRLF line ends is read the same" bash -c "[ '$(started TK-50)' = 0 ] && grep -q 'WAIT TK-50: it touches src/app/login.swift' '$S/loop.log'"
+
+REALGIT="$(PATH="${PATH#"$BIN":}" command -v git)"
+G="$T/real"
+mkdir -p "$G/.claude/skills/run-tickets" "$T/realbin" "$T/realstate"
+ln -s "$REALGIT" "$T/realbin/git"
+cp "$src/loop.py" "$G/.claude/skills/run-tickets/"
+rg() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "$REALGIT" -C "$G" "$@"; }
+rg init -q
+rg symbolic-ref HEAD refs/heads/main
+rg config user.name loop-test
+rg config user.email loop-test@example.invalid
+rg config commit.gpgsign false
+printf 'x\n' >"$G/a.txt"
+rg add a.txt
+rg commit -q -m base
+for b in clean dirty ahead; do rg worktree add -q ".claude/worktrees/$b" -b "feat/$b"; done
+printf 'left\n' >"$G/.claude/worktrees/dirty/untracked.txt"
+printf 'more\n' >>"$G/.claude/worktrees/ahead/a.txt"
+"$REALGIT" -C "$G/.claude/worktrees/ahead" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -am "local only"
+BASE_SHA="$(rg rev-parse main)"
+printf 'import sys\nsys.path.insert(0, sys.argv[1])\nimport loop\nfor b in ("clean", "dirty", "ahead"):\n    loop.tidy("feat/" + b, "TK-" + b, "merged:" + sys.argv[2])\nloop.tidy("feat/clean2", "TK-none", "closed")\n' >"$T/tidy.py"
+PATH="$T/realbin:${PATH#"$BIN":}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null RUN_TICKETS_STATE_DIR="$T/realstate" python3 "$T/tidy.py" "$G/.claude/skills/run-tickets" "$BASE_SHA" >>"$F/loop.out" 2>&1
+check "real git: a clean worktree at the merged head is removed with its branch" bash -c "[ ! -d '$G/.claude/worktrees/clean' ] && ! '$REALGIT' -C '$G' rev-parse --verify --quiet refs/heads/feat/clean"
+check "real git: a worktree with an untracked file is kept, with its branch, and logged" bash -c "[ -f '$G/.claude/worktrees/dirty/untracked.txt' ] && '$REALGIT' -C '$G' rev-parse --verify --quiet refs/heads/feat/dirty && grep -q 'kept TK-dirty worktree' '$T/realstate/loop.log'"
+check "real git: a branch with a commit that was never merged is kept after its worktree goes" bash -c "[ ! -d '$G/.claude/worktrees/ahead' ] && '$REALGIT' -C '$G' rev-parse --verify --quiet refs/heads/feat/ahead && grep -q 'removed TK-ahead worktree; kept branch feat/ahead' '$T/realstate/loop.log'"
+
 mkdir -p "$T/tmp"
 (unset RUN_TICKETS_STATE_DIR; TMPDIR="$T/tmp" python3 -I "$R/.claude/skills/run-tickets/loop.py" --once >/dev/null 2>&1)
 check "with no RUN_TICKETS_STATE_DIR the files go under ${TMPDIR}/ticket-loop" [ -d "$T/tmp/ticket-loop" ]

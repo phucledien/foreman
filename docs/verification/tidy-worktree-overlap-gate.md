@@ -7,6 +7,8 @@ Machine: Mac mini, macOS 27.0, bash and the script tests only.
 | A ticket the owner merged: after its agents are closed, its worktree is removed without `--force` and its branch is deleted when it is at the merged head | green |
 | A ticket closed unmerged, a worktree with changes, a branch with other commits, a close that failed, `RUN_TICKETS_KEEP_TABS=1`: kept | green |
 | A PR merged by hand in review gets the same tidy | green |
+| `tidy()` against real git in a temp repo: clean worktree removed with its branch, one with an untracked file kept, a branch with an unmerged commit kept | green |
+| An issue body with CRLF line ends is read the same | green |
 | A Ready ticket whose `Touches` paths overlap a ticket still open, in flight or with the owner, waits; `WAIT` is logged once | green |
 | A ticket with no `Touches`, or with a name that only starts the same, starts as before | green |
 | Every other loop test | green |
