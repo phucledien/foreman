@@ -1,14 +1,16 @@
 #!/bin/bash
 # secret-scan.sh - refuse a change that adds something shaped like a key or a token.
 #
-#   bash scripts/secret-scan.sh                 the lines this branch adds since origin/main
-#   bash scripts/secret-scan.sh <base> <head>   the lines added between two commits
+#   bash scripts/secret-scan.sh                 the lines each commit of this branch adds
+#   bash scripts/secret-scan.sh <base> <head>   the lines each commit after <base>, up to <head>, adds
 #   bash scripts/secret-scan.sh --all           every line of every tracked text file
 #   bash scripts/secret-scan.sh --help
 #
 # It matches shapes, not meaning: cloud access key ids, GitHub, Slack, Stripe and
 # Google tokens, long sk- API keys and private key blocks. It prints the file, the
-# line number and the kind, never the value. A line that has to stay carries
+# line number and the kind, never the value. The first two forms read every commit, not
+# the end result, because a value added in one commit and removed in the next still
+# reaches the remote; commits already on origin/main are left out. A line that has to stay carries
 # secret-ok: <reason of 10+ characters> on the same line. SECRET_SCAN_BASE_REF
 # changes the base ref of the first form. Needs git and grep only. bash 3.2 safe.
 # Exit 0 clean, 1 a finding, 2 bad usage or no base.
@@ -21,7 +23,7 @@ cd "$(git rev-parse --show-toplevel 2>/dev/null)" || {
 mode=diff base="" head=""
 case "${1-}" in
 -h | --help)
-    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
     ;;
 --all)
@@ -65,11 +67,15 @@ else
             exit 2
         }
     done
-    git diff --no-color --no-ext-diff --unified=0 --diff-filter=AM "$base" "$head" |
+    known=""
+    if git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then known=refs/remotes/origin/main; fi
+    # shellcheck disable=SC2086
+    git log --reverse --no-merges --no-color --no-ext-diff --no-renames --unified=0 --format='@@commit %h' "$head" --not "$base" $known |
         awk '
+            /^@@commit / { sha = $2; path = ""; next }
             /^\+\+\+ / { path = substr($0, 5); sub(/^b\//, "", path); next }
             /^@@ / { n = $3; sub(/^\+/, "", n); sub(/,.*/, "", n); line = n + 0; next }
-            /^\+/ { if (path != "" && path != "/dev/null") print path ":" line ":" substr($0, 2); line++ }
+            /^\+/ { if (path != "" && path != "/dev/null") print path ":" line "@" sha ":" substr($0, 2); line++ }
         ' >"$tmp/lines"
 fi
 
@@ -79,7 +85,11 @@ scan() {
     grep -E -e "$2" "$tmp/lines" 2>/dev/null | while IFS= read -r hit; do
         where="${hit%%:*}"
         rest="${hit#*:}"
-        printf '%s:%s\t%s\t%s\n' "$where" "${rest%%:*}" "$1" "${rest#*:}"
+        at="${rest%%:*}"
+        case "$at" in
+        *@*) printf '%s:%s\t%s (commit %s)\t%s\n' "$where" "${at%%@*}" "$1" "${at#*@}" "${rest#*:}" ;;
+        *) printf '%s:%s\t%s\t%s\n' "$where" "$at" "$1" "${rest#*:}" ;;
+        esac
     done >>"$tmp/found"
 }
 scan "a cloud access key id" '(^|[^A-Z0-9])A(KI|SI)A[0-9A-Z]{16}([^A-Z0-9]|$)'
@@ -101,7 +111,7 @@ while IFS="$(printf '\t')" read -r where kind text; do
 done <"$tmp/sorted"
 
 if [ "$findings" -gt 0 ]; then
-    echo "      fix: take the value out, keep it in the keychain or the secret store, and rotate it if it was ever pushed. A false match: put secret-ok: <reason of 10+ characters> on that line."
+    echo "      fix: take the value out of the commit that added it (amend or rebase; a later commit that deletes it is not enough), keep it in the keychain or the secret store, and rotate it if it was ever pushed. A false match: put secret-ok: <reason of 10+ characters> on that line."
     echo "secret-scan: $findings findings in $total lines"
     exit 1
 fi

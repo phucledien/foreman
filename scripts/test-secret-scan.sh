@@ -72,7 +72,7 @@ kind_case() {
     add_line "$2" "value = $3"
     run_scan "$1"
     expect "$1: exit 1" [ "$rc" -eq 1 ]
-    expect "$1: names the file, the line and the kind" has "$1" "FAIL  $2:2: looks like $4"
+    expect "$1: names the file, the line and the kind" has "$1" "FAIL  $2:2: looks like $4 (commit "
     expect "$1: never prints the value" lacks "$1" "$3"
     expect "$1: says how to fix it" has "$1" "fix: take the value out"
 }
@@ -123,7 +123,30 @@ add_line src/a.txt "key = $AWS"
 git -C "$R" rm -q src/a.txt
 git -C "$R" commit -q -m "take it out"
 run_scan removed
-expect "a value added then removed on the branch: the diff holds none, exit 0" [ "$rc" -eq 0 ]
+expect "a value added then removed on the branch: still a finding, both commits reach the remote" [ "$rc" -eq 1 ]
+expect "a value added then removed: the finding names the commit that added it" has removed "(commit $(git -C "$R" rev-parse --short HEAD~1))"
+
+new_repo
+add_line src/old.txt "plain"
+git -C "$R" mv src/old.txt src/new.txt
+printf 'key = %s\n' "$AWS" >>"$R/src/new.txt"
+git -C "$R" add -A
+git -C "$R" commit -q -m "rename and add"
+run_scan renamed
+expect "a file renamed and given a value in one commit: found under its new name" has renamed "FAIL  src/new.txt:2: looks like a cloud access key id"
+
+new_repo
+git -C "$R" switch -q main
+printf 'old = %s\n' "$GH" >"$R/main.txt"
+git -C "$R" add main.txt
+git -C "$R" commit -q -m "main moves on"
+git -C "$R" update-ref refs/remotes/origin/main HEAD
+git -C "$R" switch -q feat/x
+add_line src/a.txt "mine"
+before="$(git -C "$R" rev-parse HEAD)"
+git -C "$R" merge -q --no-edit main
+run_scan mergedmain "$before" HEAD
+expect "main merged into the branch: what main already holds is not this push's finding" [ "$rc" -eq 0 ]
 
 new_repo
 run_scan badopt --nope
