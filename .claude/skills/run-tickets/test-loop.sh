@@ -49,6 +49,11 @@ EOF
 cat >"$BIN/git" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >>"$FAKE/git.calls"
+case "$1 ${2-}" in
+"rev-parse --verify") cat "$FAKE/git.head" 2>/dev/null ;;
+"worktree remove") if [ -f "$FAKE/git.fail.worktree" ]; then echo "fatal: '$3' contains modified or untracked files, use --force to delete it" >&2; exit 128; fi ;;
+esac
+exit 0
 EOF
 cat >"$BIN/xcrun" <<'EOF'
 #!/bin/bash
@@ -96,8 +101,8 @@ count() { local n; n="$(grep -c -- "$2" "$1" 2>/dev/null)"; echo "${n:-0}"; }
 
 reset() {
     local body="${2:-Closes #41}"
-    rm -rf "$S" "$F"/*.calls "$F/busy" "$F/close.fail" "$F/merge.out" "$F/merge.rc" "$F/gh" "$F"/board.* "$F"/gh.fail.*
-    mkdir -p "$S" "$F/gh"
+    rm -rf "$S" "$F"/*.calls "$F/busy" "$F/close.fail" "$F/merge.out" "$F/merge.rc" "$F/gh" "$F"/board.* "$F"/gh.fail.* "$F"/git.head "$F"/git.fail.* "$R/.claude/worktrees"
+    mkdir -p "$S" "$F/gh" "$R/.claude/worktrees/x"
     serve user '{"login":"owner"}'
     serve "pulls?state=open&head={owner}:feat/x" '[{"number":7}]'
     serve "issues/41/comments?per_page=100" '[]'
@@ -388,6 +393,135 @@ pass_at "$((T0 + 92 * 60))"
 check "stall: a second one 45 minutes after the first" [ "$(count "$S/loop.log" STALL)" = 2 ]
 check "stall: nothing merged under a busy implementer" [ "$(merges)" = 0 ]
 check "stall: no agent is closed while the ticket is open" [ "$(closes)" = 0 ]
+
+MERGED_PR="[{\"number\":7,\"state\":\"closed\",\"merged_at\":\"2030-01-01T00:00:00Z\",\"head\":{\"sha\":\"$HEAD_A\"}}]"
+gits() { count "$F/git.calls" "$1"; }
+owner_merged() {
+    reset docs/specs/SPEC-001-x.md
+    pass_at "$T0"
+    serve issues/41 '{"state":"open"}'
+    serve "pulls?state=all&head={owner}:feat/x" "$1"
+}
+
+owner_merged "$MERGED_PR"
+echo "$HEAD_A" >"$F/git.head"
+pass_at "$((T0 + 240))"
+check "owner merged it: the worktree is removed, without --force" bash -c "grep -qx 'worktree remove .claude/worktrees/x' '$F/git.calls' && ! grep -q -- '--force' '$F/git.calls'"
+check "owner merged it: the local branch at the merged head is deleted" grep -qx "branch -D feat/x" "$F/git.calls"
+check "owner merged it: logged, after the agents are closed" bash -c "awk '/closed TK-99 tabs$/ { c = NR } /removed TK-99 worktree and branch feat\/x$/ { r = NR } END { exit !(c && r > c) }' '$S/loop.log'"
+
+owner_merged '[{"number":7,"state":"closed","merged_at":null,"head":{"sha":"'"$HEAD_A"'"}}]'
+echo "$HEAD_A" >"$F/git.head"
+pass_at "$((T0 + 240))"
+check "owner closed it unmerged: the agents are closed, the worktree and branch are left" bash -c "[ '$(closes)' = 2 ] && [ '$(gits '^worktree remove')' = 0 ] && [ '$(gits '^branch -D')' = 0 ]"
+
+owner_merged "$MERGED_PR"
+echo cccccccccccccccccccccccccccccccccccccccc >"$F/git.head"
+pass_at "$((T0 + 240))"
+check "owner merged it, the local branch has other commits: the branch is kept and logged" bash -c "[ '$(gits '^worktree remove')' = 1 ] && [ '$(gits '^branch -D')' = 0 ] && grep -q 'removed TK-99 worktree; kept branch feat/x, which is not at the merged head' '$S/loop.log'"
+
+owner_merged "$MERGED_PR"
+echo "$HEAD_A" >"$F/git.head"
+touch "$F/git.fail.worktree"
+pass_at "$((T0 + 240))"
+check "owner merged it, the worktree has changes: kept and logged, the branch too" bash -c "grep -q 'kept TK-99 worktree .claude/worktrees/x: fatal' '$S/loop.log' && [ '$(gits '^branch -D')' = 0 ]"
+
+owner_merged "$MERGED_PR"
+echo "$HEAD_A" >"$F/git.head"
+touch "$F/close.fail"
+pass_at "$((T0 + 240))"
+check "owner merged it, a close fails: the worktree stays while an agent may still be in it" [ "$(gits '^worktree remove')" = 0 ]
+
+owner_merged "$MERGED_PR"
+echo "$HEAD_A" >"$F/git.head"
+RUN_TICKETS_KEEP_TABS=1 pass_at "$((T0 + 240))"
+check "owner merged it, RUN_TICKETS_KEEP_TABS=1: the worktree stays" [ "$(gits '^worktree remove')" = 0 ]
+
+owner_merged "$MERGED_PR"
+rm -rf "$R/.claude/worktrees/x"
+pass_at "$((T0 + 240))"
+check "owner merged it, the worktree is already gone: no remove call, no branch to delete" bash -c "[ '$(gits '^worktree remove')' = 0 ] && [ '$(gits '^branch -D')' = 0 ] && grep -q 'removed TK-99 worktree$' '$S/loop.log'"
+
+reset src/a.swift
+serve "pulls?state=open&head={owner}:feat/x" '[]'
+serve issues/41 '{"state":"open"}'
+serve "pulls?state=all&head={owner}:feat/x" "$MERGED_PR"
+echo "$HEAD_A" >"$F/git.head"
+pass_at "$T0"
+check "a PR merged by hand in review: its worktree and branch are removed too" bash -c "grep -q 'ENDED TK-99' '$S/loop.log' && grep -qx 'worktree remove .claude/worktrees/x' '$F/git.calls' && grep -qx 'branch -D feat/x' '$F/git.calls'"
+
+hold() {
+    python3 -I - "$S/loop-handles.json" "$@" <<'PY'
+import json, sys
+h = json.load(open(sys.argv[1]))
+h["feat/x"]["touches"] = sys.argv[2].split()
+if len(sys.argv) > 3:
+    h["feat/x"]["owner"] = 1.0
+json.dump(h, open(sys.argv[1], "w"))
+PY
+}
+ready2() {
+    printf 'Ready (2)\n  #50  TK-50 Add the thing to the deck\n  #51  TK-51 Fix the other part\n' >"$F/board.list"
+    serve issues/50 "{\"labels\":[{\"name\":\"type:chore\"}],\"body\":\"### Goal\\n\\nx\\n\\n### Touches\\n\\n$1\\n\\n### Notes\\n\\nsee docs/other.md\"}"
+    serve issues/51 "{\"labels\":[{\"name\":\"type:fix\"}],\"body\":\"### Touches\\n\\n$2\"}"
+}
+started() { count "$F/agent.calls" "^start impl $1 "; }
+
+reset src/a.swift
+echo 0 >"$F/busy"
+hold "src/app/"
+ready2 '`src/app/login.swift`' 'docs/a.md, scripts/x.sh'
+pass_at "$T0"
+check "overlap: a Ready ticket that touches a path of a ticket in flight is not started" [ "$(started TK-50)" = 0 ]
+check "overlap: the WAIT line names the path and the ticket in the way" grep -q "WAIT TK-50: it touches src/app/login.swift, and so does TK-99, which is still open" "$S/loop.log"
+check "overlap: a ticket with other paths starts in the same pass" [ "$(started TK-51)" = 1 ]
+check "overlap: the started ticket's paths are saved for a restart" bash -c "python3 -I -c 'import json,sys; h=json.load(open(sys.argv[1])); sys.exit(0 if h[\"fix/fix-other-part\"][\"touches\"] == [\"docs/a.md\", \"scripts/x.sh\"] else 1)' '$S/loop-handles.json'"
+check "overlap: the waiting ticket is not moved on the board" bash -c "! grep -qx 'set 50 In progress' '$F/board.calls'"
+
+reset src/a.swift
+echo 0 >"$F/busy"
+hold "src/app/"
+ready2 'src/app/login.swift' 'docs/a.md'
+printf 'import os, sys\nsys.path.insert(0, sys.argv[1])\nos.environ["RUN_TICKETS_NOW"] = sys.argv[2]\nimport loop\nh = loop.load()\nrun = {"finished": {}, "owner_stops": 0, "tried": set(), "waits": set()}\nloop.one_pass(h, run)\nloop.one_pass(h, run)\n' >"$T/twice.py"
+python3 "$T/twice.py" "$R/.claude/skills/run-tickets" "$T0" >>"$F/loop.out" 2>&1
+check "overlap: two passes of one driver log WAIT once" [ "$(count "$S/loop.log" 'WAIT TK-50')" = 1 ]
+check "overlap: the ticket is read again on each pass, not given up" [ "$(count "$F/gh.calls" 'issues/50$')" = 2 ]
+
+reset docs/specs/SPEC-001-x.md
+hold "src/app/" owner
+ready2 'src/app/login.swift' 'docs/a.md'
+pass_at "$T0"
+check "overlap: a ticket waiting for the owner still holds its paths" bash -c "[ '$(started TK-50)' = 0 ] && grep -q 'WAIT TK-50' '$S/loop.log'"
+
+reset src/a.swift
+echo '{}' >"$S/loop-handles.json"
+ready2 'src/app/login.swift' 'src/app/'
+pass_at "$T0"
+check "overlap: two Ready tickets that touch the same path, the lower number starts and the other waits" bash -c "[ '$(started TK-50)' = 1 ] && [ '$(started TK-51)' = 0 ] && grep -q 'WAIT TK-51: it touches src/app/, and so does TK-50' '$S/loop.log'"
+echo '{}' >"$S/loop-handles.json"
+printf 'Ready (1)\n  #51  TK-51 Fix the other part\n' >"$F/board.list"
+pass_at "$((T0 + 240))"
+check "overlap: once the ticket in the way is gone, the waiting one starts" [ "$(started TK-51)" = 1 ]
+
+reset src/a.swift
+echo 0 >"$F/busy"
+hold "src/app/"
+ready2 'src/ap/x.swift src/application/' '_No response_'
+pass_at "$T0"
+check "overlap: a name that only starts the same is another path" [ "$(started TK-50)" = 1 ]
+check "overlap: a ticket with no paths listed starts as before" [ "$(started TK-51)" = 1 ]
+
+reset src/a.swift
+echo 0 >"$F/busy"
+ready2 'src/app/login.swift' 'none'
+pass_at "$T0"
+check "overlap: a ticket in flight with no paths saved blocks nothing" bash -c "[ '$(started TK-50)' = 1 ] && [ '$(started TK-51)' = 1 ] && ! grep -q WAIT '$S/loop.log'"
+
+reset src/a.swift
+echo 0 >"$F/busy"
+printf 'Ready (1)\n  #50  TK-50 Add the thing to the deck\n' >"$F/board.list"
+pass_at "$T0"
+check "start: a ticket whose issue cannot be read is not started on this pass" [ "$(started TK-50)" = 0 ]
 
 mkdir -p "$T/tmp"
 (unset RUN_TICKETS_STATE_DIR; TMPDIR="$T/tmp" python3 -I "$R/.claude/skills/run-tickets/loop.py" --once >/dev/null 2>&1)

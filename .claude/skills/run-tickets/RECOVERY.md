@@ -37,6 +37,14 @@ The driver closes a merged ticket's agents itself, and those of a ticket it hand
 - Or close one by hand with its handle (the `started <id> ... (<handle>)` line in `loop.log`, or `loop-handles.json`): `bash .claude/skills/run-tickets/agent.sh close <handle>`. It exits 0 once the agent is gone and refuses, exit 1, a handle it did not start; it keeps the handles it started in `${TMPDIR}/run-tickets/started`.
 - A tab `agent.sh` refuses (started before it kept that list): check on the board that the ticket is Done, then close the tab named `<id> impl` yourself. Rex: `rex window ls -s "$REX_SESSION"` lists the tabs, `rex window close -s "$REX_SESSION" <id>` closes one. tmux: `tmux kill-window -t '<id> impl'`. Plain: the agent ends by itself; `${TMPDIR}/run-tickets/<session>.pid` holds the pid of one that still runs.
 
+## A worktree left behind
+
+`kept <id> worktree` in `loop.log` means the ticket was merged but `git worktree remove` refused its worktree, most often for changed or untracked files. Look at what is there (`git -C .claude/worktrees/<slug> status`), save what matters, then remove it yourself. `kept branch` means the local branch is not at the merged head, so it may hold commits that were never pushed: read `git log origin/main..<branch>` before you delete it. A ticket closed without a merge keeps its worktree and branch on purpose.
+
+## A Ready ticket does not start
+
+`WAIT <id>: it touches <path>, and so does <other>` means both tickets list that path under `Touches` and the other one is still open. It starts by itself once the other ticket is merged or closed and its agents are gone. A ticket handed to the owner holds its paths until the owner settles it. To run both anyway, take the path out of one issue's `Touches`. The driver ends when nothing is in flight, so a waiting ticket can still be in Ready at `LOOP DONE`: the last line lists it.
+
 ## Tests
 
 `bash .claude/skills/run-tickets/test-state.sh` proves the round logic, the 3 round limit included, against canned comments. `bash .claude/skills/run-tickets/test-wait.sh` proves `wait.sh` against a stub. `bash .claude/skills/run-tickets/test-agent.sh` proves tool detection, the plain and tmux tools with a fake agent, and `close` for each tool (Rex against a fake `rex`). `bash .claude/skills/run-tickets/test-loop.sh` proves the driver's merge waits, refusals, retries, owner merges, stalls, restarts and tab closing with fake `gh`, `git`, `board.sh`, `agent.sh`, `pr-merge.sh` and a fake clock. Starting and messaging a real Rex pane is proven by use only. `scripts/check.sh` does not run these four (it runs only `scripts/test-*.sh`, and changing it is the owner's): run them yourself when you change the skill.
