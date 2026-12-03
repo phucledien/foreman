@@ -105,3 +105,7 @@ I built this loop for my own projects and run it on them. It is a working kit, n
 - **Not yet proven:** running the driver as a background task of the orchestrator, with the log watch, is the newest instruction in the playbook and has not been through a long run.
 - **The tests cover the scripts**, with fakes. Starting and messaging a real agent in a real terminal is proven by use only.
 - The merge gate, the dash rule and the source paths (`apps/`, `packages/`) carry my own conventions. [docs/SETUP.md](docs/SETUP.md), step 5, says where to change them.
+
+## License
+
+[MIT](LICENSE).
