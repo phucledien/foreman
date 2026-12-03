@@ -16,15 +16,17 @@ Everything you need is in this file and the files it names. Run each command fro
 | Doc link check | `bash scripts/check-doc-links.sh` | Every relative link in a tracked doc must resolve. Exit 0 clean, 1 broken. |
 | Board | `bash scripts/board.sh [list\|check\|promote [--dry-run]\|set <issue> <status>]` | Reads and moves tickets on the project board. Move your ticket with `set` when you start it, open its PR and finish it (`docs/TRACKING.md`). |
 | Lessons | `bash scripts/agent-lessons.sh` | Prints `.claude/memory/MEMORY.md`. Claude Code runs it at session start. |
-| Before a push | `bash scripts/check.sh` | Doc links, PR shape, the tests of the scripts you changed, and what else to run. `--all` runs every script test and `scripts/test.sh`. Commit first: it reads commits. |
+| Before a push | `bash scripts/check.sh` | Doc links, the secret scan, PR shape, the tests of the scripts you changed, and what else to run. `--all` runs every script test and `scripts/test.sh`. Commit first: it reads commits. |
 | PR shape | `bash scripts/pr-shape.sh` | Title, proof file, dashes, shellcheck, evidence links. `check.sh` runs it with the right inputs. |
+| Secret scan | `bash scripts/secret-scan.sh` | Fails when a line the branch adds is shaped like a key or a token. `--all` reads every tracked file. `check.sh` and the pre-push hook run it. |
 | Negative control | `bash scripts/negctl.sh "<test command>" "<command that breaks one thing>"` | Green, break, red, restore, green. Prints the proof block for `docs/verification/<slug>.md`. |
 | Merge | `bash scripts/pr-merge.sh --wait <number>` | The only way to merge: squash, pinned to the head it checked. `--dry-run` only reports. |
 | Guard | `scripts/agent-guard.sh` | Claude Code runs it before every Bash call. It blocks a bare `gh pr merge`, a push to `main` and a commit on `main`. |
+| Git hooks | `git config core.hooksPath .githooks` | Once per clone. `.githooks/pre-commit` refuses a commit on `main`; `.githooks/pre-push` refuses a push to `main` and a push that adds a secret. They bind every tool and person, not only Claude Code. |
 | Ticket loop | `.claude/skills/run-tickets/SKILL.md` | The orchestrator playbook: Ready tickets, one worktree and implementer each, a fresh reviewer, three rounds, then merge or the owner. `python3 .claude/skills/run-tickets/loop.py` drives it. |
 | Script tests | `bash scripts/test-<name>.sh`, `bash .claude/skills/run-tickets/test-<name>.sh` | One per script. Each exits 0 when green. |
 
-CI is deferred until a ticket adds `.github/workflows/ci.yml`: nothing reports the `pr-shape` and `ci / test` checks yet, so `pr-merge.sh` runs the checks itself. For a PR that changes code it checks out the PR head in a throwaway worktree, runs `bash scripts/check.sh --all` there, and merges only when that exits 0. It turns itself off the day `ci.yml` is on `main`. Two merges stay with the owner: a PR that changes `scripts/` or `.github/` (the script refuses it without `--allow-ci-change=<sha>` from the owner's review) and a spec PR under `docs/specs/` (merging it is the approval; never merge a spec PR). A docs-only PR owes no checks and merges through `pr-merge.sh` as usual.
+CI is deferred until a ticket adds `.github/workflows/ci.yml`: nothing reports the `pr-shape` and `ci / test` checks yet, so `pr-merge.sh` runs the checks itself. For a PR that changes code it checks out the PR head in a throwaway worktree, runs `bash scripts/check.sh --all` there, and merges only when that exits 0. It turns itself off the day `ci.yml` is on `main`. Two merges stay with the owner: a PR that changes `scripts/`, `.github/` or `.githooks/` (the script refuses it without `--allow-ci-change=<sha>` from the owner's review) and a spec PR under `docs/specs/` (merging it is the approval; never merge a spec PR). A docs-only PR owes no checks and merges through `pr-merge.sh` as usual.
 
 ## Dev loop
 
@@ -45,7 +47,7 @@ CI is deferred until a ticket adds `.github/workflows/ci.yml`: nothing reports t
 - Squash merges only, through `bash scripts/pr-merge.sh --wait <number>`. Never push to `main`, never a bare `gh pr merge`.
 - No em or en dash in a doc, script or workflow (source under `apps/` and `packages/` is not checked).
 - No comments in code you write or change. Follow the spec; a departure from it goes in `docs/implementation-notes/`. Two exceptions: the usage header at the top of a script and tool directives such as `# shellcheck disable=`.
-- Never commit keys, tokens, certificates, provisioning profiles or `.env` files.
+- Never commit keys, tokens, certificates, provisioning profiles or `.env` files. `scripts/secret-scan.sh` fails a branch that adds one by shape; a false match takes `secret-ok: <reason, 10+ characters>` on its line.
 - A person may be using this machine. Do not post synthetic input, record the screen or bring windows to the front unless the ticket needs it, and say so in the PR.
 - Stop and ask the owner before you change architecture, move which file is the source of truth, weaken or delete a test, or touch signing, licensing or secrets.
 

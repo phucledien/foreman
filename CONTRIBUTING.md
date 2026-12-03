@@ -32,7 +32,7 @@ spec -> approval -> ticket -> branch -> change + tests -> proof file -> pull req
 6. **Implementation notes.** If you departed from the spec or settled a question it left open, record only that delta in `docs/implementation-notes/SPEC-NNN-<slug>.md`. Do not copy the spec.
 7. **Proof file.** For a change in behavior, write `docs/verification/<slug>.md`: a machine line, a table of checks, a **green run** (the command, its exit code, its output) and a **negative control**: break the thing on purpose, show the test go red, restore it, show it green. A proof that never failed proves nothing. A docs-only change needs no proof; a change with no behavior effect puts `no-proof: <reason, 10+ characters>` on a line of the PR body.
 8. **Pull request.** From `.github/pull_request_template.md`, with `Closes #<issue>`. UI changes show the new states next to the design they follow.
-9. **Merge.** Squash merge, one commit per pull request, with `bash scripts/pr-merge.sh --wait <number>`, the only way to merge. Until CI is added, the script runs the checks itself: `bash scripts/check.sh --all` on the PR head in a throwaway worktree, and it merges only when that passes. The owner still merges a spec PR (a rule for agents; the script does not enforce it), and reviews a PR that changes `scripts/` or `.github/` before it merges. A docs-only PR owes no checks and merges through the script.
+9. **Merge.** Squash merge, one commit per pull request, with `bash scripts/pr-merge.sh --wait <number>`, the only way to merge. Until CI is added, the script runs the checks itself: `bash scripts/check.sh --all` on the PR head in a throwaway worktree, and it merges only when that passes. The owner still merges a spec PR (a rule for agents; the script does not enforce it), and reviews a PR that changes `scripts/`, `.github/` or `.githooks/` before it merges. A docs-only PR owes no checks and merges through the script.
 10. **Ship the spec.** When a spec's last ticket closes, a docs PR sets `Status: shipped`.
 
 Lanes size the ceremony:
@@ -55,7 +55,7 @@ Ticket status lives on the project board, nowhere else. [`docs/TRACKING.md`](doc
 
 ## 6. CI
 
-No workflow is added yet. Until one is, run `bash scripts/check.sh` before every push: it runs the same `scripts/pr-shape.sh` a `pr-shape` job would run, and `scripts/pr-merge.sh` runs the full checks before a merge.
+No workflow is added yet. Until one is, run `bash scripts/check.sh` before every push (and turn the git hooks on once per clone with `git config core.hooksPath .githooks`): it runs the same `scripts/pr-shape.sh` a `pr-shape` job would run, and `scripts/pr-merge.sh` runs the full checks before a merge.
 
 ## 7. Map of the docs
 

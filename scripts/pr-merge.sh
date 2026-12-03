@@ -10,7 +10,7 @@
 #   bash scripts/pr-merge.sh --allow-ci-change=<sha> <number>   lift the CI-rule-path refusal (below), nothing else
 #   bash scripts/pr-merge.sh --help
 #
-# It refuses a PR that changes a CI rule path: any file under scripts/ or .github/,
+# It refuses a PR that changes a CI rule path: any file under scripts/, .github/ or .githooks/,
 # except .github/ISSUE_TEMPLATE/ and .github/pull_request_template.md. The check names
 # are judged from GitHub's rollup, and a PR that edits a workflow or a script CI runs can
 # make a check pass that proves nothing, so a maintainer reviews those paths and reruns
@@ -124,6 +124,7 @@ IGNORED_PATHS=(
 CI_RULE_PATHS=(
     "scripts/*"
     ".github/*"
+    ".githooks/*"
 )
 CI_RULE_EXCEPTIONS=(
     ".github/ISSUE_TEMPLATE/*"

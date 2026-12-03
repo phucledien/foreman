@@ -1,8 +1,8 @@
 #!/bin/bash
 # check.sh - the one local command before a push. Needs no plugin.
 #
-#   bash scripts/check.sh          doc links, PR shape, the script tests for the scripts
-#                                  you changed, and the heavier commands to run yourself
+#   bash scripts/check.sh          doc links, the secret scan, PR shape, the script tests for
+#                                  the scripts you changed, and the heavier commands to run yourself
 #   bash scripts/check.sh --all    also every script test and scripts/test.sh (the project
 #                                  tests); a note, not a failure, until scripts/test.sh exists
 #   bash scripts/check.sh --help
@@ -77,7 +77,18 @@ else
         "fix each file:line: target above (a moved doc needs its links updated), rerun bash scripts/check-doc-links.sh"
 fi
 
-# 2. PR shape, with the same inputs CI gives it
+# 2. no line this branch adds is shaped like a key or a token
+if [ -z "$files" ]; then
+    ok "secret-scan: skipped, no commits on this branch"
+elif out="$(bash scripts/secret-scan.sh "$BASE_SHA" "$HEAD_SHA" 2>&1)"; then
+    ok "$(printf '%s\n' "$out" | tail -n 1)"
+else
+    printf '%s\n' "$out"
+    fail "secret-scan: a line this branch adds looks like a secret" \
+        "do what the fix line above says, commit, rerun bash scripts/secret-scan.sh"
+fi
+
+# 3. PR shape, with the same inputs CI gives it
 title="${CHECK_PR_TITLE-}"
 body="${CHECK_PR_BODY-}"
 have_pr=0
@@ -106,7 +117,7 @@ else
     fails=$((fails + 1))
 fi
 
-# 3. the script tests that cover the scripts you changed (all of them with --all)
+# 4. the script tests that cover the scripts you changed (all of them with --all)
 tests=""
 add_test() {
     case " $tests " in *" $1 "*) return 0 ;; esac
@@ -120,6 +131,7 @@ while IFS= read -r f; do
     scripts/test-*.sh) add_test "$f" ;;
     scripts/check.sh | scripts/agent-lessons.sh | .claude/memory/* | .claude/settings.json) add_test scripts/test-check.sh ;;
     scripts/*.sh) add_test "scripts/test-${f#scripts/}" ;;
+    .githooks/*) add_test scripts/test-githooks.sh ;;
     esac
 done <<EOF
 $files
@@ -134,7 +146,7 @@ for t in $tests; do
     run_script "script test: $t" "read the FAIL lines above, fix the script or the test, rerun bash $t" "$t"
 done
 
-# 4. a changed workflow gets actionlint
+# 5. a changed workflow gets actionlint
 if printf '%s\n' "$files" | grep -Eq '^\.github/workflows/'; then
     if command -v actionlint >/dev/null 2>&1; then
         if out="$(actionlint 2>&1)"; then
@@ -148,7 +160,7 @@ if printf '%s\n' "$files" | grep -Eq '^\.github/workflows/'; then
     fi
 fi
 
-# 5. the project tests. ignored_re is the paths-ignore list ci.yml must carry: a PR
+# 6. the project tests. ignored_re is the paths-ignore list ci.yml must carry: a PR
 # that changes only those paths skips the test jobs. Source under apps/ or
 # packages/ outside that list needs scripts/test.sh.
 ignored_re='(^|/)[^/]*\.md$|^docs/|^LICENSE$|^\.github/ISSUE_TEMPLATE/'

@@ -66,7 +66,7 @@ STOP_AFTER = int(os.environ.get("RUN_TICKETS_STOP_AFTER") or 5)
 POLL_SECS = float(os.environ.get("RUN_TICKETS_POLL_SECS") or 240)
 KEEP_TABS = os.environ.get("RUN_TICKETS_KEEP_TABS") == "1"
 FOLLOWUP_FAILED = "could not open the follow-up issue"
-OWNER_PATHS = ("docs/specs/", "scripts/", ".github/", "AGENTS.md", ".claude/settings.json")
+OWNER_PATHS = ("docs/specs/", "scripts/", ".github/", ".githooks/", "AGENTS.md", ".claude/settings.json")
 REFUSAL_PAUSE = 1800
 STALL_SECS = 2700
 REPO = "repos/{owner}/{repo}"

@@ -1,0 +1,15 @@
+#!/bin/bash
+# pre-commit - refuse a commit on main, whoever or whatever types it.
+#
+# Git hooks are off until a clone turns them on, once:
+#   git config core.hooksPath .githooks
+# The first commit of a new repo is let through. Exit 0 allows, 1 refuses.
+branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+[ "$branch" = "main" ] || exit 0
+git rev-parse --verify --quiet HEAD >/dev/null || exit 0
+{
+    echo "pre-commit: refused, this commit would land on main."
+    echo "  fix: git switch -c <type>/<short-slug>, commit there, then open a PR"
+    echo "  (in a worktree: git worktree add .claude/worktrees/<slug> -b <type>/<slug> origin/main)"
+} >&2
+exit 1

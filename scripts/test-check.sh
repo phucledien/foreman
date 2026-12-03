@@ -92,7 +92,7 @@ new_repo() {
     mkdir -p "$R/scripts"
     git -C "$R" init -q --template=
     git -C "$R" symbolic-ref HEAD refs/heads/main
-    cp "$ROOT/scripts/check.sh" "$ROOT/scripts/check-doc-links.sh" "$ROOT/scripts/pr-shape.sh" "$R/scripts/"
+    cp "$ROOT/scripts/check.sh" "$ROOT/scripts/check-doc-links.sh" "$ROOT/scripts/pr-shape.sh" "$ROOT/scripts/secret-scan.sh" "$R/scripts/"
     [ "${NO_TEST_STUB-}" = "1" ] || stub scripts/test.sh 0 "** TEST SUCCEEDED **"
     put README.md "readme"
     put docs/verification/old.md "old proof"

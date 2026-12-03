@@ -852,11 +852,11 @@ run waitdocs --wait 7
 expect "wait on a docs-only PR with no checks: no polling, merges" merged
 expect "wait on a docs-only PR with no checks: read the PR once" views_are 1
 
-# A PR that changes a CI rule path (anything under scripts/ or .github/, except the
+# A PR that changes a CI rule path (anything under scripts/, .github/ or .githooks/, except the
 # issue templates and the PR template) is refused until a maintainer reviews it and
 # reruns with --allow-ci-change=<reviewed head sha>; the flag lifts only that refusal.
 SHORT_SHA="${HEAD_SHA:0:7}"
-for cp in .github/workflows/evil.yml .github/workflows/ci.yml .github/actionlint.yaml scripts/pr-shape.sh scripts/pr-merge.sh scripts/test-pr-shape.sh scripts/board.sh scripts/lib/x.sh .github/dependabot.yml; do
+for cp in .github/workflows/evil.yml .github/workflows/ci.yml .github/actionlint.yaml scripts/pr-shape.sh scripts/pr-merge.sh scripts/test-pr-shape.sh scripts/board.sh scripts/lib/x.sh .github/dependabot.yml .githooks/pre-push; do
     mkcase false MERGEABLE "$CHK_OK" "{\"path\":\"$cp\"},{\"path\":\"apps/mac/App/AppDelegate.swift\"}" "$REV_NONE"
     run cirule 7
     expect "PR that changes $cp: refused, exit 1" [ "$rc" -eq 1 ]
@@ -931,7 +931,7 @@ expect "--allow-ci-change with --all: no gh call" calls_are 0
 run cihelp --help
 expect "--help shows the flag" grep -q -- "--allow-ci-change=<sha>" "$T/out-cihelp"
 # The lists in pr-merge.sh name what the guard protects.
-expect "CI_RULE_PATHS names scripts/ and .github/" bash -c "grep -Fq '    \"scripts/*\"' '$SCRIPT' && grep -Fq '    \".github/*\"' '$SCRIPT'"
+expect "CI_RULE_PATHS names scripts/, .github/ and .githooks/" bash -c "grep -Fq '    \"scripts/*\"' '$SCRIPT' && grep -Fq '    \".github/*\"' '$SCRIPT' && grep -Fq '    \".githooks/*\"' '$SCRIPT'"
 expect "the exceptions are the issue templates and the PR template" bash -c "grep -Fq '\".github/ISSUE_TEMPLATE/*\"' '$SCRIPT' && grep -Fq '\".github/pull_request_template.md\"' '$SCRIPT'"
 
 # The lists in pr-merge.sh are pinned here, and compared with ci.yml once it exists.
