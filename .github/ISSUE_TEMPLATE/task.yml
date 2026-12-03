@@ -1,0 +1,44 @@
+name: Task
+description: One unit of work for one agent run.
+labels: ["type:feat"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        An issue is one unit of work for one agent run. Its status lives on the project board (docs/TRACKING.md).
+  - type: input
+    id: spec
+    attributes:
+      label: Spec
+      description: The spec this ticket builds, for example SPEC-001. Write "none" for a chore or a spike.
+    validations:
+      required: true
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: One or two sentences. What is true when this is done?
+    validations:
+      required: true
+  - type: textarea
+    id: done_when
+    attributes:
+      label: Done when
+      description: One check a machine or a person can run, for example a script that exits 0.
+    validations:
+      required: true
+  - type: input
+    id: depends_on
+    attributes:
+      label: Depends on
+      description: Ticket ids or issue numbers that must be Done first. "none" if nothing.
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: Paths in, paths out, links to design files.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Optional. Context, options, a blocker.

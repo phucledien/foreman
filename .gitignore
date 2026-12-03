@@ -1,0 +1,19 @@
+# macOS
+.DS_Store
+
+# Build output
+build/
+dist/
+node_modules/
+.build/
+DerivedData/
+
+# Local agent state
+.claude/settings.local.json
+.claude/worktrees/
+
+# Secrets never live in the repo
+*.p12
+*.mobileprovision
+*.provisionprofile
+.env

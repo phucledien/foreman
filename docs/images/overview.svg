@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" width="1200" height="560" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#57606a"/></marker>
+    <marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#bc4c00"/></marker>
+  </defs>
+  <rect width="1200" height="560" rx="16" fill="#ffffff"/>
+  <rect x="0.5" y="0.5" width="1199" height="559" rx="16" fill="none" stroke="#d0d7de"/>
+  <text x="40" y="52" font-size="24" font-weight="700" fill="#1f2328">The agent ticket loop</text>
+  <text x="40" y="80" font-size="15" fill="#57606a">You approve specs and decide. Agents build, review and merge. What they cannot settle comes back to you.</text>
+
+  <g font-size="15" fill="#1f2328" text-anchor="middle">
+    <rect x="40" y="150" width="150" height="84" rx="12" fill="#ddf4ff" stroke="#54aeff"/>
+    <text x="115" y="186" font-weight="700">Board</text>
+    <text x="115" y="208" font-size="13" fill="#57606a">Ready tickets</text>
+
+    <rect x="250" y="150" width="170" height="84" rx="12" fill="#f6f8fa" stroke="#8c959f"/>
+    <text x="335" y="186" font-weight="700">Implementer</text>
+    <text x="335" y="208" font-size="13" fill="#57606a">one agent, own worktree</text>
+
+    <rect x="480" y="150" width="150" height="84" rx="12" fill="#f6f8fa" stroke="#8c959f"/>
+    <text x="555" y="186" font-weight="700">Pull request</text>
+    <text x="555" y="208" font-size="13" fill="#57606a">with a proof file</text>
+
+    <rect x="690" y="150" width="170" height="84" rx="12" fill="#f6f8fa" stroke="#8c959f"/>
+    <text x="775" y="186" font-weight="700">Fresh reviewer</text>
+    <text x="775" y="208" font-size="13" fill="#57606a">never saw the reasoning</text>
+
+    <rect x="906" y="150" width="154" height="84" rx="12" fill="#f6f8fa" stroke="#8c959f"/>
+    <text x="983" y="186" font-weight="700">Merge gate</text>
+    <text x="983" y="208" font-size="13" fill="#57606a">checks, then squash</text>
+
+    <rect x="1096" y="150" width="64" height="84" rx="12" fill="#dafbe1" stroke="#4ac26b"/>
+    <text x="1128" y="197" font-weight="700">main</text>
+  </g>
+
+  <g stroke="#57606a" stroke-width="2" fill="none" marker-end="url(#a)">
+    <path d="M190 192H246"/>
+    <path d="M420 192H476"/>
+    <path d="M630 192H686"/>
+    <path d="M860 192H902"/>
+    <path d="M1060 192H1092"/>
+    <path d="M775 150C775 104 555 104 555 146"/>
+  </g>
+  <text x="665" y="108" font-size="13" fill="#57606a" text-anchor="middle">changes asked: up to 3 rounds</text>
+
+  <g stroke="#bc4c00" stroke-width="2" fill="none" marker-end="url(#r)">
+    <path d="M775 234V296"/>
+    <path d="M983 234V330H874"/>
+    <path d="M690 342H424"/>
+  </g>
+  <text x="787" y="282" font-size="12" fill="#bc4c00">round 3 unresolved</text>
+  <text x="995" y="282" font-size="12" fill="#bc4c00">protected path, or 3 refusals</text>
+
+  <g font-size="15" fill="#1f2328" text-anchor="middle">
+    <rect x="690" y="300" width="180" height="84" rx="12" fill="#fff1e5" stroke="#fb8f44"/>
+    <text x="780" y="336" font-weight="700">Need human</text>
+    <text x="780" y="358" font-size="13" fill="#57606a">label and board column</text>
+
+    <rect x="250" y="300" width="170" height="84" rx="12" fill="#fbefff" stroke="#c297ff"/>
+    <text x="335" y="336" font-weight="700">You, the owner</text>
+    <text x="335" y="358" font-size="13" fill="#57606a">specs, decisions, merges</text>
+  </g>
+  <g stroke="#57606a" stroke-width="2" fill="none" marker-end="url(#a)">
+    <path d="M250 342H115V238"/>
+  </g>
+  <text x="182" y="332" font-size="12" fill="#57606a" text-anchor="middle">approved specs</text>
+
+  <rect x="40" y="430" width="1120" height="92" rx="12" fill="#f6f8fa" stroke="#d0d7de"/>
+  <text x="64" y="466" font-size="15" font-weight="700" fill="#1f2328">Driver (loop.py)</text>
+  <text x="200" y="466" font-size="14" fill="#57606a">a plain script that moves every arrow above: starts agents, passes rounds on, merges, fills free slots.</text>
+  <text x="64" y="498" font-size="15" font-weight="700" fill="#1f2328">Orchestrator</text>
+  <text x="200" y="498" font-size="14" fill="#57606a">one Claude Code session that holds the driver, drafts specs, and tells you only what is yours.</text>
+</svg>

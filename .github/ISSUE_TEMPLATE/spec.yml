@@ -1,0 +1,41 @@
+name: Spec
+description: A spec to write and approve before its tickets start.
+labels: ["type:spec"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A spec issue closes when `docs/specs/SPEC-NNN-<slug>.md` merges with `Status: approved`. Its build tickets stay in Backlog until then.
+  - type: input
+    id: spec
+    attributes:
+      label: Spec id and title
+      description: For example "SPEC-002 Sign in".
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is missing or wrong today, in two or three sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Source of truth
+      description: The design files, prototype parts and research notes the spec cites.
+  - type: dropdown
+    id: lane
+    attributes:
+      label: Lane
+      options:
+        - normal
+        - full
+    validations:
+      required: true
+  - type: input
+    id: depends_on
+    attributes:
+      label: Depends on
+      description: Specs or spikes that must land first.
