@@ -239,6 +239,18 @@ check "--sweep: a ticket in Need human is closed once its issue is closed" bash 
 check "--sweep runs no pass: the board is not read and nothing is merged" bash -c "[ ! -s '$F/board.calls' ] && [ ! -s '$F/merge.calls' ]"
 
 reset src/a.swift
+serve "pulls?state=open&head={owner}:feat/x" '[]'
+serve issues/41 '{"state":"open"}'
+serve "pulls?state=all&head={owner}:feat/x" '[{"number":7,"state":"closed"}]'
+python3 -I -c 'import json,sys; h=json.load(open(sys.argv[1])); h["feat/x"]["acted"]="wait-impl"; json.dump(h,open(sys.argv[1],"w"))' "$S/loop-handles.json"
+pass_at "$T0"
+check "a ticket that never showed a PR is not closed for an old closed PR on its branch" bash -c "[ '$(closes)' = 0 ] && [ '$(hv tid)' = TK-99 ]"
+python3 -I -c 'import json,sys; h=json.load(open(sys.argv[1])); h["feat/x"]["acted"]="review 1"; json.dump(h,open(sys.argv[1],"w"))' "$S/loop-handles.json"
+pass_at "$((T0 + 240))"
+check "a PR merged by hand in review: ENDED logged, both agents closed, the branch leaves" bash -c "grep -q 'ENDED TK-99: its PR was merged or closed outside the loop' '$S/loop.log' && [ \"\$(grep -c '^close ' '$F/agent.calls')\" = 2 ] && [ '$(hv tid)' = gone ]"
+check "a PR merged by hand in review: nothing is merged again" [ "$(merges)" = 0 ]
+
+reset src/a.swift
 echo 0 >"$F/merge.rc"
 pass_at "$T0"
 check "a plain approved PR is merged" grep -q "MERGED TK-99 pr 7" "$S/loop.log"

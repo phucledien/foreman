@@ -19,7 +19,8 @@ in loop-handles.json, marked owner, and takes no slot. Every pass, every start a
 --sweep close the agents of each branch marked merged, and of each branch marked owner
 once GitHub says the ticket is over: its issue is closed, or every PR on its branch is
 merged or closed. A read that fails closes nothing. A merged ticket whose follow-up issue
-could not be made ("kept <id> tabs") waits for its issue to close.
+could not be made ("kept <id> tabs") waits for its issue to close. A ticket in review whose
+PR was merged or closed by hand is closed the same way ("ENDED <id>") and frees its slot.
 
 Working files live in RUN_TICKETS_STATE_DIR (default ${TMPDIR}/ticket-loop):
 loop-handles.json (the agent handles and merge marks per branch; a restart reads it and
@@ -407,6 +408,12 @@ def step(branch, t, h, run):
         run["finished"][t["tid"]] = st
         t["owner"] = now()
         save(h)
+        return
+    if st == "wait-impl" and not pr and t.get("acted", "").startswith(("review", "respond")) and ended(branch, t):
+        log("ENDED %s: its PR was merged or closed outside the loop" % t["tid"])
+        run["finished"][t["tid"]] = "ended"
+        t["merged"] = now()
+        close_tabs(branch, t, h)
         return
     if st in ("escalate", "blocked"):
         if st == "escalate":
