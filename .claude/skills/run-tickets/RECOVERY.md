@@ -31,9 +31,9 @@ Its background task ended (your session is told, with its output), the check in 
 
 ## Tabs left open
 
-The driver closes a merged ticket's agents itself. A tab can still be left: a close that failed (`close failed` in `loop.log`), a run with `RUN_TICKETS_KEEP_TABS=1`, or a run from before the driver closed tabs. Leave the tabs of a ticket in Need human or still In review alone: the owner may want to talk to that agent.
+The driver closes a merged ticket's agents itself, and those of a ticket it handed to the owner once that ticket is over (its issue closed, or every PR on its branch merged or closed). A tab can still be left: a close that failed (`close failed` in `loop.log`), a run with `RUN_TICKETS_KEEP_TABS=1`, a ticket the owner finished after the driver ended, or a run from before the driver kept those handles. Leave the tabs of a ticket in Need human or still In review alone: the owner may want to talk to that agent.
 
-- Start the driver again: on start it closes the agents of every branch `loop-handles.json` marks as merged.
+- Run `python3 .claude/skills/run-tickets/loop.py --sweep`, or start the driver again: both close the agents of every branch `loop-handles.json` marks as merged, and of every branch marked owner whose ticket is over.
 - Or close one by hand with its handle (the `started <id> ... (<handle>)` line in `loop.log`, or `loop-handles.json`): `bash .claude/skills/run-tickets/agent.sh close <handle>`. It exits 0 once the agent is gone and refuses, exit 1, a handle it did not start; it keeps the handles it started in `${TMPDIR}/run-tickets/started`.
 - A tab `agent.sh` refuses (started before it kept that list): check on the board that the ticket is Done, then close the tab named `<id> impl` yourself. Rex: `rex window ls -s "$REX_SESSION"` lists the tabs, `rex window close -s "$REX_SESSION" <id>` closes one. tmux: `tmux kill-window -t '<id> impl'`. Plain: the agent ends by itself; `${TMPDIR}/run-tickets/<session>.pid` holds the pid of one that still runs.
 

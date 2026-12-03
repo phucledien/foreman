@@ -120,6 +120,7 @@ json.dump(h, open(sys.argv[1], "w"))
 PY
 }
 pass_at() { RUN_TICKETS_NOW="$1" python3 -I "$R/.claude/skills/run-tickets/loop.py" --once >>"$F/loop.out" 2>&1; }
+sweep_at() { RUN_TICKETS_NOW="$1" python3 -I "$R/.claude/skills/run-tickets/loop.py" --sweep >>"$F/loop.out" 2>&1; }
 hv() { python3 -I -c 'import json,sys; t=json.load(open(sys.argv[1])).get("feat/x"); print("gone" if t is None else t.get(sys.argv[2], ""))' "$S/loop-handles.json" "$1"; }
 merges() { count "$F/merge.calls" ' 7$'; }
 closes() { count "$F/agent.calls" '^close '; }
@@ -165,7 +166,7 @@ check "three refusals: NEED HUMAN logged" grep -q "NEED HUMAN TK-99 pr 7: merge 
 check "three refusals: need-human on the PR" grep -qF "issues/7/labels -f labels[]=need-human" "$F/gh.calls"
 check "three refusals: need-human on the issue" grep -qF "issues/41/labels -f labels[]=need-human" "$F/gh.calls"
 check "three refusals: the ticket moves to Need human" grep -qx "set 41 Need human" "$F/board.calls"
-check "three refusals: the branch leaves the loop" [ "$(hv tid)" = gone ]
+check "three refusals: the branch stays saved, marked owner" bash -c "[ -n '$(hv owner)' ] && [ '$(hv tid)' = TK-99 ]"
 check "need human after three refusals: no agent is closed" [ "$(closes)" = 0 ]
 
 reset src/a.swift
@@ -202,6 +203,41 @@ for p in docs/specs/SPEC-001-x.md scripts/board.sh .github/workflows/ci.yml AGEN
     check "owner path $p: no agent is closed" [ "$(closes)" = 0 ]
 done
 
+reset docs/specs/SPEC-001-x.md
+printf 'Ready (1)\n  #50  TK-50 Add the thing to the deck\n' >"$F/board.list"
+serve issues/50 '{"labels":[{"name":"type:chore"}]}'
+RUN_TICKETS_MAX_ACTIVE=1 pass_at "$T0"
+check "handed to the owner: the branch stays saved, marked owner" [ -n "$(hv owner)" ]
+RUN_TICKETS_MAX_ACTIVE=1 pass_at "$((T0 + 240))"
+check "handed to the owner: a read that fails closes no agent" [ "$(closes)" = 0 ]
+check "handed to the owner: the ticket takes no slot, the next Ready ticket starts" grep -qx "start impl TK-50 50 chore/add-thing-deck implementer" "$F/agent.calls"
+check "handed to the owner: the driver does not act on the ticket again" [ "$(count "$S/loop.log" 'OWNER MERGE TK-99')" = 1 ]
+rm -f "$F/board.list"
+serve issues/41 '{"state":"open"}'
+serve "pulls?state=all&head={owner}:feat/x" '[{"number":7,"state":"open"}]'
+pass_at "$((T0 + 480))"
+check "handed to the owner: no agent is closed while the PR is open" bash -c "[ '$(closes)' = 0 ] && [ -n '$(hv owner)' ]"
+serve "pulls?state=all&head={owner}:feat/x" '[{"number":7,"state":"closed"}]'
+RUN_TICKETS_KEEP_TABS=1 pass_at "$((T0 + 720))"
+check "handed to the owner: RUN_TICKETS_KEEP_TABS=1 closes no agent after the owner's merge" [ "$(closes)" = 0 ]
+pass_at "$((T0 + 960))"
+check "handed to the owner: both of its agents are closed once the PR is merged or closed" bash -c "grep -qx 'close fake:impl' '$F/agent.calls' && grep -qx 'close fake:review' '$F/agent.calls'"
+check "handed to the owner: the closed line is logged and the branch leaves loop-handles.json" bash -c "grep -q 'closed TK-99 tabs' '$S/loop.log' && [ '$(hv tid)' = gone ]"
+
+reset src/a.swift
+serve "issues/7/comments?per_page=100" '[{"user":{"login":"owner"},"body":"TK-IMPL ready done-when=MET"},{"user":{"login":"owner"},"body":"TK-REVIEW round=1 verdict=CHANGES"},{"user":{"login":"owner"},"body":"TK-RESPONSE round=1"},{"user":{"login":"owner"},"body":"TK-REVIEW round=2 verdict=CHANGES"},{"user":{"login":"owner"},"body":"TK-RESPONSE round=2"},{"user":{"login":"owner"},"body":"TK-REVIEW round=3 verdict=CHANGES"}]'
+pass_at "$T0"
+serve issues/41 '{"state":"open"}'
+serve "pulls?state=all&head={owner}:feat/x" '[{"number":7,"state":"closed"},{"number":8,"state":"open"}]'
+sweep_at "$((T0 + 240))"
+check "--sweep: a ticket in Need human with one PR still open keeps its agents" [ "$(closes)" = 0 ]
+serve issues/41 '{"state":"closed"}'
+: >"$F/board.calls"
+: >"$F/merge.calls"
+sweep_at "$((T0 + 480))"
+check "--sweep: a ticket in Need human is closed once its issue is closed" bash -c "[ \"\$(grep -c '^close ' '$F/agent.calls')\" = 2 ] && grep -q 'closed TK-99 tabs' '$S/loop.log' && [ '$(hv tid)' = gone ]"
+check "--sweep runs no pass: the board is not read and nothing is merged" bash -c "[ ! -s '$F/board.calls' ] && [ ! -s '$F/merge.calls' ]"
+
 reset src/a.swift
 echo 0 >"$F/merge.rc"
 pass_at "$T0"
@@ -227,7 +263,13 @@ touch "$F/gh.fail.issues"
 pass_at "$T0"
 check "a follow-up that cannot be made is logged" grep -q "FOLLOW-UP TK-99: could not open the follow-up issue" "$S/loop.log"
 check "a follow-up that cannot be made: no agent is closed, the ticket is still open" bash -c "[ \"\$(grep -c '^close ' '$F/agent.calls')\" = 0 ] && grep -q 'kept TK-99 tabs: the follow-up issue was not made' '$S/loop.log' && ! grep -q 'closed TK-99 tabs' '$S/loop.log'"
-check "a follow-up that cannot be made: the branch is not kept marked for a later close" [ "$(hv tid)" = gone ]
+check "a follow-up that cannot be made: the branch stays saved, marked owner, not merged" bash -c "[ -n '$(hv owner)' ] && [ -z '$(hv merged)' ]"
+serve "pulls?state=all&head={owner}:feat/x" '[{"number":7,"state":"closed"}]'
+pass_at "$((T0 + 240))"
+check "a follow-up that cannot be made: the merged PR alone closes no agent" [ "$(closes)" = 0 ]
+serve issues/41 '{"body":"SPEC-009","state":"closed"}'
+pass_at "$((T0 + 480))"
+check "a follow-up that cannot be made: the agents are closed once the issue is closed" bash -c "[ \"\$(grep -c '^close ' '$F/agent.calls')\" = 2 ] && grep -q 'closed TK-99 tabs' '$S/loop.log'"
 
 reset src/a.swift
 echo 0 >"$F/merge.rc"
