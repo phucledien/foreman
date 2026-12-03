@@ -74,7 +74,7 @@ stateDiagram-v2
 | `review 1` | Reviewer | Starts a fresh reviewer beside the implementer. |
 | `respond <n>` | Implementer | Tells it round n asked for changes. |
 | `review <n>`, n above 1 | Reviewer | Tells it the author responded. |
-| `resolved <n>` | Driver | Posts `TK-LOOP resolved`, then merges or leaves it for the owner (below). |
+| `resolved <n>` | Driver | Merges it or leaves it for the owner (below), and posts `TK-LOOP resolved` to close the loop. |
 | `blocked` | Owner | Labels `need-human`, moves the ticket to Need human, logs `NEED HUMAN`. After the owner answers, the orchestrator posts `TK-LOOP unblocked` and walks that ticket through the rest itself. |
 | `escalate` | Owner | Posts `TK-LOOP escalated`, same hand-over. |
 
@@ -100,8 +100,8 @@ sequenceDiagram
     I->>G: push fixes, post "TK-RESPONSE round=1"
     D->>R: tell: the author responded
     R->>G: post "TK-REVIEW round=2 verdict=APPROVE"
-    D->>G: post "TK-LOOP resolved round=2"
     D->>G: pr-merge.sh runs the checks, then squash merges
+    D->>G: post "TK-LOOP resolved round=2"
     D->>I: close
     D->>R: close
     D->>B: next Ready ticket fills the slot
@@ -113,17 +113,17 @@ An approved PR does not merge until [`scripts/pr-merge.sh`](../scripts/pr-merge.
 
 ```mermaid
 flowchart TD
-    A["Reviewer approved"] --> B{"PR touches docs/specs/, scripts/,<br/>.github/, AGENTS.md or<br/>.claude/settings.json?"}
-    B -->|yes| O["OWNER MERGE<br/>left open, ticket In review"]
-    B -->|no| C{"Implementer still busy?"}
+    A["Reviewer approved"] --> C{"Implementer still busy?"}
     C -->|yes| W["wait for the next pass"]
-    C -->|no| M["pr-merge.sh --refresh --wait"]
+    C -->|no| B{"PR touches docs/specs/, scripts/,<br/>.github/, AGENTS.md or<br/>.claude/settings.json?"}
+    B -->|yes| O["OWNER MERGE<br/>left open, ticket In review"]
+    B -->|no| M["pr-merge.sh --refresh --wait"]
     M --> D{"Result"}
     D -->|"merged"| E{"PR body says Refs,<br/>a human step is left?"}
     D -->|"another merge is running,<br/>or a rate limit"| W
     D -->|"refused"| T["tell the implementer why,<br/>retry after 30 min"]
     T -->|"third refusal"| N["NEED HUMAN"]
-    E -->|no| F["close both agents,<br/>fill the slot"]
+    E -->|"no, it says Closes"| F["close both agents,<br/>fill the slot"]
     E -->|yes| H["close the ticket as Done,<br/>open 'Check TK-NN' in Need human"]
 ```
 

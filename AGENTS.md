@@ -2,7 +2,7 @@
 
 This file is the repo's only instruction file for AI coding agents (`CLAUDE.md` only points here). It is plain Markdown and worth a read for a person too.
 
-_Describe the project here in one paragraph: what it is, its stack, where the source lives and the default branch. The setup guide (`docs/SETUP.md`, step 4) fills this in._
+_Describe the project here in one paragraph: what it is, its stack, where the source lives and the default branch. The setup guide fills this in._
 
 The repo runs on the agent ticket loop: the owner approves specs and makes decisions, agents build tickets from a board, a fresh agent reviews each PR, and a script merges what is settled. `docs/HOW-IT-WORKS.md` has the diagrams.
 

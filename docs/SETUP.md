@@ -11,7 +11,7 @@ Creating a repo, a board, labels or issues changes things on GitHub. Ask the own
 | What is the project, in one paragraph, and what is its stack? | `AGENTS.md`, `README.md` |
 | Ticket prefix: 2 to 5 capital letters (for example `AB`). | Ticket ids `AB-01` and the comment markers |
 | Which GitHub account owns the repo and its board, and is it a user or an organization? | `OWNER`, `KIND` |
-| Is the repo new (create it private?) or does it exist? | Step 6 |
+| Is the repo new (create it private?) or does it exist? | Step 7 |
 | Which command builds and tests the project? | `scripts/test.sh` |
 | Which permission flags do the worker agents run with, and how many tickets at once? | `RUN_TICKETS_FLAGS`, `RUN_TICKETS_MAX_ACTIVE` (default 3) |
 
@@ -37,23 +37,32 @@ In the target, on a branch (never on `main` when the repo already has commits). 
 
 Do not copy the kit's `README.md`: the target gets its own.
 
-## 3. Rename
+## 3. Create the board
 
-The kit ships with placeholder names: prefix `TK`, owner `your-login`, board number `1`, state folders named `ticket-loop`. Give the copy its own. The board number is not known until step 6: use `1` now and run this step again then, with `OLD` values as the note below says.
+The rename in step 4 needs the board's number, so the board comes first. With the owner's yes:
+
+```sh
+gh project create --owner <owner> --title <Name> --format json     # note the number
+```
+
+## 4. Rename
+
+The kit ships with placeholder names: prefix `TK`, owner `your-login`, board number `1`, state folders named `ticket-loop`. Give the copy its own, in one run:
 
 ```sh
 rg -l -0 'your-login|your_login|ticket-loop|\bTK[-_]|tk-test-|BOARD_NUMBER|BOARD_OWNER_KIND' \
     scripts .claude .github AGENTS.md CONTRIBUTING.md docs \
-  | PREFIX=AB OWNER=my-login KIND=users NUMBER=1 SLUG=my-app xargs -0 perl -pi setup/rename.pl
+  | PREFIX=AB OWNER=my-login KIND=users NUMBER=3 SLUG=my-app xargs -0 perl -pi setup/rename.pl
 ```
 
 - `KIND` is `users` for a personal account and `orgs` for an organization.
+- `NUMBER` is the board number from step 3.
 - `SLUG` is the repo name in lowercase. It names the driver's state folder under `TMPDIR`, so two repos on one machine never share state.
-- Then search for leftovers: `rg -n 'your-login|\bTK[-_]|ticket-loop' .` must print nothing outside `setup/`.
-- To change the board number later, edit the three defaults by hand: `BOARD_NUMBER` in `scripts/board.sh`, the `"BOARD_NUMBER"` default in `.claude/skills/run-tickets/loop.py`, and the board URL in `docs/TRACKING.md`. Then make `scripts/test-board.sh` (the cache name `<owner>-<number>`), `.claude/skills/run-tickets/test-loop.sh` and `.claude/skills/run-tickets/GITHUB.md` (the `projectsV2/<number>/items` paths) match, and run the tests.
-- Delete `setup/` when the names are final.
+- Then search for leftovers: `rg -n 'your-login|\bTK[-_]|ticket-loop' . -g '!setup'` must print nothing.
+- The script works once: after it the placeholders are gone. For a wrong value, copy the files again (step 2) and rerun it.
+- Delete `setup/` when the tests of step 6 pass.
 
-## 4. Fit it to the project
+## 5. Fit it to the project
 
 - **`scripts/test.sh`**: replace the body of `run_tests` with the project's build and test commands. It must exit 0 only when everything passes. `pr-merge.sh` runs it before every merge of a code change.
 - **Source paths**: `scripts/check.sh` (`src_re`) and `scripts/pr-shape.sh` treat `apps/` and `packages/` as source. When the project keeps source elsewhere, change both and their tests (`test-check.sh`, `test-pr-shape.sh`) together.
@@ -64,33 +73,33 @@ rg -l -0 'your-login|your_login|ticket-loop|\bTK[-_]|tk-test-|BOARD_NUMBER|BOARD
 - **Prompts** in `.claude/skills/run-tickets/prompts/`: add what an agent must stop and ask about in this project. An iOS project also sets `RUN_TICKETS_SIMS` (`loop.py --help`).
 - **`README.md`**: the project's own.
 
-## 5. Check
+## 6. Check
 
 Run every one and report each exit code. Fix what fails before the first push.
 
 ```sh
 for t in scripts/test-*.sh .claude/skills/run-tickets/test-*.sh; do bash "$t" >/dev/null 2>&1; echo "$? $t"; done
+git add -A                        # check-doc-links reads tracked files
 bash scripts/check-doc-links.sh
 bash scripts/test.sh
 ```
 
-## 6. Repo and board
+## 7. Repo and board settings
 
 With the owner's yes for each:
 
 ```sh
 gh repo create <owner>/<name> --private --source . --push          # a new repo only
-gh project create --owner <owner> --title <Name> --format json     # note the number and id
 gh project link <number> --owner <owner> --repo <name>
 ```
 
 - **Status options**: Backlog, Ready, In progress, In review, Blocked, Need human, Done. Set them on the board's Status field with the GraphQL mutation `updateProjectV2Field`, or in the board's settings.
 - **Fields**: `gh project field-create` for Spec (text), Lane (single select: tiny, normal, full) and Size (single select: S, M, L).
 - **Labels**: `type:feat`, `type:fix`, `type:spike`, `type:spec`, `type:chore`, `type:docs`, the `area:` labels of `docs/TRACKING.md`, and `need-human`, over REST (`gh api repos/{owner}/{repo}/labels -f name=...`).
-- **Board number**: put it in as step 3 says, then run `bash scripts/board.sh list`: it must read the new board.
+- **Read it back**: `bash scripts/board.sh list` must read the new board.
 - **The owner's one manual step**: the board's built-in workflows (add new items from the repo, set Done when an item closes or its PR merges) have no API. Turn them on in the board's Workflows menu.
 
-## 7. Seed
+## 8. Seed
 
 After the owner approves `docs/plan.md`:
 
@@ -98,7 +107,7 @@ After the owner approves `docs/plan.md`:
 - A spec issue is `SPEC-NNN <title>` with the label `type:spec`. The orchestrator has it drafted; the owner approves it by merging the spec PR.
 - Add each issue to the board and set its Status and Spec, a second apart: GitHub refuses bursts.
 
-## 8. Start
+## 9. Start
 
 Open one Claude Code session in the main checkout, in the terminal tool the owner uses, and give it this:
 

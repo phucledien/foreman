@@ -5,7 +5,6 @@ One line per thing. New to the repo? Read [`../CONTRIBUTING.md`](../CONTRIBUTING
 | Path | What it holds |
 |---|---|
 | [`HOW-IT-WORKS.md`](HOW-IT-WORKS.md) | The ticket loop in diagrams: who does what, the life of a ticket, the review rounds, the merge gate. |
-| [`SETUP.md`](SETUP.md) | How to put the loop into a repo, written for an agent to follow. |
 | [`plan.md`](plan.md) | The build plan: milestones, specs and tickets. Frozen at approval; the board holds live status. |
 | [`TRACKING.md`](TRACKING.md) | How ticket status is tracked: the board, statuses, labels, and how a spec's `Status:` line maps to its tickets. |
 | [`SYSTEM-DESIGN.md`](SYSTEM-DESIGN.md) | The architecture: decisions already made, open questions, components, source map. |

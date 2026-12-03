@@ -48,7 +48,7 @@ Set up the agent ticket loop in this repo.
    of what is mine to do.
 ```
 
-The guide is [docs/SETUP.md](docs/SETUP.md). It copies the kit, renames the placeholders (ticket prefix, board owner and number, state folders), fits `scripts/test.sh` to your build, creates the board, and ends with the prompt that starts the orchestrator.
+The guide is [docs/SETUP.md](docs/SETUP.md). It copies the kit, creates the board, renames the placeholders (ticket prefix, board owner and number, state folders), fits `scripts/test.sh` to your build, and ends with the prompt that starts the orchestrator.
 
 ## What you do, what agents do
 
@@ -78,7 +78,7 @@ The guide is [docs/SETUP.md](docs/SETUP.md). It copies the kit, renames the plac
 
 ## Requirements
 
-- macOS or Linux with `git`, `bash`, `python3` and `perl`. Built and run on macOS.
+- `git`, `bash`, `python3` and `perl`. Built and run on macOS only; Linux is untested.
 - [GitHub CLI](https://cli.github.com) signed in with the `project` scope, and a GitHub Project board.
 - [Claude Code](https://claude.com/claude-code): the loop starts its agents with the `claude` command.
 - A terminal tool for the agents: a tab per agent in Rex, a window per agent in tmux, or neither (headless background sessions with a log file each).
@@ -104,4 +104,4 @@ I built this loop for my own projects and run it on them. It is a working kit, n
 - **Design by ticket is weak.** Agents build to the written ask. Visual work needs a design file to cite and your eye before the merge.
 - **Not yet proven:** running the driver as a background task of the orchestrator, with the log watch, is the newest instruction in the playbook and has not been through a long run.
 - **The tests cover the scripts**, with fakes. Starting and messaging a real agent in a real terminal is proven by use only.
-- The merge gate, the dash rule and the source paths (`apps/`, `packages/`) carry my own conventions. [docs/SETUP.md](docs/SETUP.md), step 4, says where to change them.
+- The merge gate, the dash rule and the source paths (`apps/`, `packages/`) carry my own conventions. [docs/SETUP.md](docs/SETUP.md), step 5, says where to change them.

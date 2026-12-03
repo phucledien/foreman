@@ -1,5 +1,5 @@
 #!/usr/bin/perl -pi
-# rename.pl - give a copy of the ticket loop its own names. docs/SETUP.md, step 3.
+# rename.pl - give a copy of the ticket loop its own names. docs/SETUP.md, step 4.
 #
 #   PREFIX=AB OWNER=my-login KIND=users NUMBER=3 SLUG=my-app \
 #     perl -pi setup/rename.pl <files>
