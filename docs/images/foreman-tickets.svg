@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1103 546" width="1103" height="546" role="img" aria-label="foreman: tickets">
+<rect width="100%" height="100%" rx="10" fill="#191724"/>
+<rect width="100%" height="30" rx="10" fill="#1f1d2e"/><rect y="20" width="100%" height="10" fill="#1f1d2e"/>
+<circle cx="20" cy="15" r="5.5" fill="#eb6f92"/>
+<circle cx="38" cy="15" r="5.5" fill="#f6c177"/>
+<circle cx="56" cy="15" r="5.5" fill="#9ccfd8"/>
+<text x="552" y="19" fill="#6e6a86" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="12" text-anchor="middle">foreman: tickets</text>
+<g font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14">
+<rect x="14.0" y="38" width="75.9" height="19" fill="#c4a7e7"/>
+<rect x="89.6" y="38" width="8.7" height="19" fill="#1f1d2e"/>
+<rect x="98.0" y="38" width="117.9" height="19" fill="#332f4a"/>
+<rect x="215.6" y="38" width="84.3" height="19" fill="#1f1d2e"/>
+<text x="22.4" y="52.0" fill="#191724" font-weight="700" textLength="58.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">foreman</text>
+<text x="106.4" y="52.0" fill="#e0def4" font-weight="700" textLength="100.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">notes-app ●2</text>
+<text x="224.0" y="52.0" fill="#6e6a86" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">shop-api</text>
+<rect x="14.0" y="57" width="621.9" height="19" fill="#26233a"/>
+<rect x="644.0" y="57" width="437.1" height="19" fill="#26233a"/>
+<text x="22.4" y="71.0" fill="#c4a7e7" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">⠿</text>
+<text x="39.2" y="71.0" fill="#e0def4" font-weight="700" textLength="92.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">Tickets (5)</text>
+<text x="534.8" y="71.0" fill="#6e6a86" textLength="92.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">newest last</text>
+<text x="635.6" y="71.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="652.4" y="71.0" fill="#c4a7e7" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">⠿</text>
+<text x="669.2" y="71.0" fill="#e0def4" font-weight="700" textLength="142.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">TK-23 · issue #43</text>
+<text x="954.8" y="71.0" fill="#6e6a86" textLength="126.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">feat/tag-filter</text>
+<text x="22.4" y="90.0" fill="#e0def4" font-weight="700" textLength="42.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">TK-21</text>
+<text x="89.6" y="90.0" fill="#6e6a86" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">#52</text>
+<text x="148.4" y="90.0" fill="#eb6f92" textLength="168.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">waits for your merge</text>
+<text x="333.2" y="90.0" fill="#524f67" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">10:21:47</text>
+<text x="408.8" y="90.0" fill="#908caa" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">docs/specs/SPEC-004.md</text>
+<text x="635.6" y="90.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="652.4" y="90.0" fill="#524f67" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">09:02:17</text>
+<text x="728.0" y="90.0" fill="#c4a7e7" textLength="302.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">started TK-23 #43 on feat/tag-filter</text>
+<text x="22.4" y="109.0" fill="#e0def4" font-weight="700" textLength="42.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">TK-22</text>
+<text x="89.6" y="109.0" fill="#6e6a86" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">#51</text>
+<text x="148.4" y="109.0" fill="#9ccfd8" textLength="50.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">merged</text>
+<text x="333.2" y="109.0" fill="#524f67" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">10:15:09</text>
+<text x="408.8" y="109.0" fill="#908caa" textLength="134.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">fix/search-crash</text>
+<text x="635.6" y="109.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="644.0" y="109.0" fill="#c4a7e7" textLength="109.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">(rex:block:3)</text>
+<rect x="14.0" y="114" width="521.1" height="19" fill="#332f4a"/>
+<text x="22.4" y="128.0" fill="#e0def4" font-weight="700" textLength="42.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">TK-23</text>
+<text x="89.6" y="128.0" fill="#6e6a86" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">#53</text>
+<text x="148.4" y="128.0" fill="#f6c177" textLength="117.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">review round 2</text>
+<text x="333.2" y="128.0" fill="#524f67" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">11:04:18</text>
+<text x="408.8" y="128.0" fill="#908caa" textLength="126.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">feat/tag-filter</text>
+<text x="635.6" y="128.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="652.4" y="128.0" fill="#524f67" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">10:40:13</text>
+<text x="728.0" y="128.0" fill="#e0def4" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">TK-23 review 1 (pr 53)</text>
+<text x="22.4" y="147.0" fill="#e0def4" font-weight="700" textLength="42.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">TK-24</text>
+<text x="89.6" y="147.0" fill="#6e6a86" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">#54</text>
+<text x="148.4" y="147.0" fill="#f6c177" textLength="117.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">review round 1</text>
+<text x="333.2" y="147.0" fill="#524f67" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">11:20:55</text>
+<text x="408.8" y="147.0" fill="#908caa" textLength="142.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">feat/offline-sync</text>
+<text x="635.6" y="147.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="652.4" y="147.0" fill="#524f67" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">10:52:40</text>
+<text x="728.0" y="147.0" fill="#e0def4" textLength="193.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">TK-23 respond 1 (pr 53)</text>
+<text x="22.4" y="166.0" fill="#e0def4" font-weight="700" textLength="42.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">TK-19</text>
+<text x="89.6" y="166.0" fill="#6e6a86" textLength="25.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">#48</text>
+<text x="148.4" y="166.0" fill="#eb6f92" textLength="75.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">needs you</text>
+<text x="333.2" y="166.0" fill="#524f67" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">11:26:31</text>
+<text x="408.8" y="166.0" fill="#908caa" textLength="159.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">three review rounds</text>
+<text x="635.6" y="166.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="652.4" y="166.0" fill="#524f67" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">11:04:18</text>
+<text x="728.0" y="166.0" fill="#e0def4" textLength="184.8" lengthAdjust="spacingAndGlyphs" xml:space="preserve">TK-23 review 2 (pr 53)</text>
+<text x="635.6" y="185.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="204.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="223.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="242.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="261.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="280.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="299.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="318.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="337.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="356.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="375.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="394.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="413.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="432.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="451.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="470.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="489.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<text x="635.6" y="508.0" fill="#403d52" textLength="8.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">│</text>
+<rect x="14.0" y="513" width="101.1" height="19" fill="#1f1d2e"/>
+<rect x="114.8" y="513" width="92.7" height="19" fill="#c4a7e7"/>
+<rect x="207.2" y="513" width="714.3" height="19" fill="#1f1d2e"/>
+<text x="22.4" y="527.0" fill="#6e6a86" textLength="84.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">1 Overview</text>
+<text x="123.2" y="527.0" fill="#191724" font-weight="700" textLength="75.6" lengthAdjust="spacingAndGlyphs" xml:space="preserve">2 Tickets</text>
+<text x="215.6" y="527.0" fill="#6e6a86" textLength="42.0" lengthAdjust="spacingAndGlyphs" xml:space="preserve">3 Log</text>
+<text x="274.4" y="527.0" fill="#6e6a86" textLength="67.2" lengthAdjust="spacingAndGlyphs" xml:space="preserve">4 Config</text>
+<text x="366.8" y="527.0" fill="#524f67" textLength="554.4" lengthAdjust="spacingAndGlyphs" xml:space="preserve">h/l view · j/k move · tab project · r read again · ? keys · q quit</text>
+</g></svg>
