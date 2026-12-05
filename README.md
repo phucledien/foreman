@@ -74,7 +74,7 @@ cd apps/foreman && cargo run --release
 
 ## The terminal app
 
-Foreman reads the files the loop's driver already writes, so it needs no service and no login. It lists every project that has run a loop on this machine and leads with what is yours to do.
+Foreman reads the files the loop's driver already writes, so it needs no service. To drop a waiting PR you already merged, it asks GitHub through your own `gh` sign-in. It lists every project that has run a loop on this machine and leads with what is yours to do.
 
 ```sh
 cd apps/foreman
