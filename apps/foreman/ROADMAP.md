@@ -52,11 +52,28 @@ Nothing in this group is built. It is the part that makes the app more than a vi
 
 Nothing in this group is built in the app. The kit has prompts for drafting and reviewing a spec, and an orchestrator can run them today from its own session.
 
-- [ ] Start a project from an idea. Done when the app takes a few lines of idea and returns a draft of the architecture and its decision records for you to accept or send back.
+There are two cases. Both end the same way: tickets on the board that the loop picks up.
+
+### Case A: a new project
+
+- [ ] Start from an idea. Done when the app takes a few lines of idea and returns a draft of the architecture and its decision records for you to accept or send back.
 - [ ] Milestones and specs. Done when accepted architecture becomes milestones and specs, and you review the specs in one sitting from the app.
 - [ ] Specs to tickets. Done when an approved spec is split into GitHub issues on the board, with what blocks what, after you confirm the list.
-- [ ] A new bug or feature goes the same way. Done when a request typed in chat is planned, split and queued without a new setup.
 - [ ] Start the loop from there. Done when the last step of the plan flow starts the loop on the new tickets.
+
+### Case B: a feature or a fix on a project that already runs
+
+What you should have to do: pick the project, say what you want in a line or two, answer what only you can answer, approve the plan. Nothing else.
+
+- [ ] Ask in one place. Done when "add share links to notes-app" or "the tag filter drops the last tag" typed in chat, with the project named or picked, starts the flow. No issue written by hand, no terminal switch.
+- [ ] The app sorts it. Done when it says whether this is a small fix (one ticket, no spec) or a feature (a spec, then tickets), shows why, and lets you overrule it.
+- [ ] A fix goes straight to a ticket. Done when a small fix becomes one GitHub issue with the steps to see the bug and the paths it touches, and you confirm it with one key.
+- [ ] A feature gets a spec first. Done when the app drafts the spec against the code and the decision records that exist, asks you only the open questions, and you approve it or send it back from the app.
+- [ ] It joins the running loop. Done when the new tickets land in Ready on the board and the driver takes them in its next pass, with no restart, and waits when a ticket in flight touches the same paths.
+- [ ] You can follow it. Done when the request shows as one line in the app with its tickets under it, from "asked" to "merged", and comes back to "Needs you" only for a decision or a hands-on check.
+- [ ] Urgent fixes go first. Done when a fix marked urgent is taken before the other Ready tickets.
+
+Until this is built, the way to do it is by hand: tell the project's orchestrator what you want in its own session, or file the issue yourself. A feature needs a spec you approve before its tickets move to Ready.
 
 ## 6. More than one machine
 
