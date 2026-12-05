@@ -2,7 +2,7 @@
 
 A terminal app that shows what the ticket loop is doing on every project on this machine, and what waits on you. It reads the files the driver already writes and needs no service. It writes one file, and only when you save in the Config view: your own copy of a repo's `agents.toml`, kept outside the repo.
 
-It is a first cut. Starting the loop and sending a message to an agent are not built.
+It is a first cut. Starting the loop and sending a message to an agent are not built. [ROADMAP.md](ROADMAP.md) lists what has to work and what is done.
 
 ## Run
 
