@@ -6,106 +6,73 @@ Depends on: none
 
 ## Problem
 
-Foreman watches a loop and edits who runs each role, and nothing else. To start or stop a loop, send a line to an agent, or act on a "Needs you" item, the owner leaves the app for another terminal or the browser. The main session planned next (roadmap group 4) needs these actions to exist first.
+Foreman watches a loop but cannot start or stop one, and it cannot show what an agent is doing. The owner leaves the app for a terminal to do both. The main session (roadmap group 4) needs a loop it can start and stop first.
 
 ## Source of truth
 
-- `apps/foreman/ROADMAP.md`: group 3, and the group 2 box "The loop reads your copy without a line typed by hand" (one box, two outcomes: the started loop uses the saved file, and Config says which file it reads).
-- `apps/foreman/README.md` and `apps/foreman/src/`: the screens as built. `docs/design/` has no file for this app, so the keys and copy below are proposals (Owner decisions, 1).
-- `.agents/skills/run-tickets/`: `orchestrator.sh`, `agent.sh` (`tell`, `busy`, exit codes), `agents.py` (config lookup), `loop.py` (`loop-handles.json`, the `owner` mark), `SKILL.md`. `scripts/pr-merge.sh` (`--wait`, `KIT_MERGE_HEAD_COMMIT`, `--allow-ci-change`, exit 4).
-
-No material outside `main` is relied on.
+- `apps/foreman/ROADMAP.md`: group 3 "Start and stop a project's loop", group 2 "The loop reads your copy without a line typed by hand", group 1 "Open an agent to watch it". Its goal section: agents are watched, never typed to.
+- The owner's scope decision on PR #14 (smaller scope, this redraft).
+- `apps/foreman/src/` and `README.md`: the screens as built. `docs/design/` has no file for this app (Owner decisions, 1).
+- `.agents/skills/run-tickets/`: `orchestrator.sh`; `agent.sh` (handles `rex:`, `tmux:`, `plain:`; a plain agent's log is `$TMPDIR/run-tickets/<key>.log`; a tab does not inherit the starter's environment, see #15); `SKILL.md` ("The driver ends when your session ends").
+- TK-7 (#16, open): codex and opencode agents get a tab.
 
 ## Pinned contract
 
-Roots: the loop folder is `<--state-root>/<project>-loop`, the owner's copy `<--config-root>/<project>/agents.toml`, as today.
-
 Start (Overview, `S`):
 
-- The pane runs `bash -c 'echo $$ > <loop folder>/foreman-orchestrator.pid; exec bash <skill dir>/orchestrator.sh "/run-tickets"'` in the repo, so the pid written is the orchestrator's (`orchestrator.sh` and `claude` both `exec`). It opens in a new tab `<project> orchestrator`: `rex window new` when a Rex session is known (`REX_SESSION`, else the session `rex block inspect "$REX_BLOCK"` names), `tmux new-window` under tmux.
-- Board: the project's board is `owner` and `number` in `<--config-root>/<project>/board.toml`, two Config rows saved with the rest (Owner decisions, 3). Before each start the app reads that board once (`gh project item-list <number> --owner <owner> --format json`) and starts only when it has at least one item and every issue item's repository is the repo's slug. Otherwise: `board <owner>/<number> is not <slug>'s board: not started`, or `no board set for <project>: set it in Config`.
-- Its environment is the app's, with these set, never inherited: `REX_SESSION`, `RUN_TICKETS_STATE_DIR=<loop folder>`, `BOARD_OWNER`, `BOARD_NUMBER` and `BOARD_OWNER_KIND` (`users` or `orgs`) from the checked board, and `RUN_TICKETS_CONFIG=<own copy>` when it exists, else removed. The driver, `board.sh` and `loop.py`'s follow-up board writes all read these.
-- Refused, nothing started, with a one-line reason: any driver runs for the repo; the app's orchestrator is alive; Config has unsaved changes; no repo or no `orchestrator.sh`; no Rex session and no tmux; the board check above fails.
-- Writes `<loop folder>/foreman-orchestrator.json`: `handle` (`rex:<block>` or `tmux:<pane>`), `config` (the copy's path, `repo` for the repo's `agents.toml`, or `defaults` when neither file exists, as `agents.py` falls back), `board`, and `orchestrator`: the pid from the pid file and its start time (`ps -o lstart=`), read once the file appears.
-
-Which processes are the app's:
-
-- The orchestrator is alive while a process has the recorded pid and start time. The tab counts as the app's only then; a handle that resolves while that process is gone (a reused pane id) does not.
-- A driver for the repo (`driver_for`, as today) is the app's only when the recorded orchestrator process is its ancestor (the `ps -o ppid=` chain). Any other driver is external, whenever it started.
-- Every check runs again when an action is confirmed, before a signal is sent or a tab closed.
-- A record whose orchestrator is gone and that has no app driver is deleted on read.
-
-Overview driver line, one of: `orchestrator open, driver pid <n>`; `orchestrator open, no driver yet`; `starting orchestrator` (record, no pid file yet); `driver pid <n>, started outside the app`; and the three lines shown today, `driver ended: LOOP DONE`, `no driver running for this repo`, `repo not found, driver not checked`.
+- Opens a tab `<project> orchestrator` in the repo running `env <vars> bash <skill dir>/orchestrator.sh "/run-tickets"`: `rex window new --json` when a Rex session is known (`REX_SESSION`, else the session of `$REX_BLOCK`), `tmux new-window -P -F '#{pane_id} #{pane_pid}'` under tmux.
+- `<vars>` is exactly: `REX_SESSION` (under Rex), `RUN_TICKETS_STATE_DIR=<the project's loop folder>`, `RUN_TICKETS_CONFIG=<the owner's copy>` when it exists, and `RUN_TICKETS_FLAGS` when the app has it. No `BOARD_*`: the repo's own `board.sh` names its board (Owner decisions, 3).
+- Refused with a one-line reason, nothing opened: a driver runs for the repo; the orchestrator started in this run is still open; Config has unsaved changes; no repo or no `orchestrator.sh`; no Rex session and no tmux.
+- The app keeps in memory, for this run only: the tab handle (and the pane pid under tmux), the config passed (copy path, the repo's `agents.toml`, or the built-in defaults when neither exists).
 
 Stop (Overview, `X`):
 
-- With no live app orchestrator and no app driver: `nothing the app started is running`. With only an external driver: `this driver was started outside the app: stop it from its own session`.
-- Otherwise asks `stop the loop of <project>? y/n`; any key but `y` cancels. On `y`: SIGTERM to the app driver, wait up to 5 s, then close the tab while the orchestrator is still the recorded process. Agents keep running, as `SKILL.md` says of a stopped driver.
-- Outcomes: `stopped` and the record deleted; `driver pid <n> did not exit`, record kept; `driver stopped, tab not closed: <why>`, record kept.
+- Only for an orchestrator started in this run that the app can still identify: the Rex block still exists, or the tmux pane still exists with the same pane pid. Otherwise `the app did not start this loop, or cannot find its tab: nothing stopped`, and nothing is signalled or closed.
+- Asks `stop the loop of <project>? y/n`, checks the tab again on `y`, and closes it. The driver ends with its session. Agents keep running.
+- Driver still running 10 s later: `driver pid <n> still runs: stop it from a terminal`. Nothing else is killed.
 
-Config view: `The running loop reads: <path>`, `the repo's agents.toml` or `the loop's built-in defaults` only while an app driver is alive. A live app orchestrator with no driver yet: `the loop starting from the app will read: <same>`. A driver that is not the app's: `started outside the app: which file it reads is not known`. Otherwise nothing new.
+Overview driver line adds, for the loop started in this run: `orchestrator open, driver pid <n>` and `orchestrator open, no driver yet`. The three lines shown today stay.
 
-Send a line (Overview "In flight", Tickets view; `t` implementer, `T` reviewer):
+Config view: while the orchestrator started in this run is open, `The running loop reads: <copy path | the repo's agents.toml | the loop's built-in defaults>`. A driver the app did not start: `started outside the app: which file it reads is not known`.
 
-- The ticket maps to the `loop-handles.json` entry whose `tid` is its id, and to that entry's `impl` or `review`. No entry or an empty field: `no <role> for <id>`, no line opened.
-- Enter runs `bash <skill dir>/agent.sh tell <handle> <line>` in the repo. For a `rex:` handle `REX_SESSION` is the handle's block id, so a tab started outside the app is reached. Esc or an empty line sends nothing.
-- Exit 0: `sent to <id> <role>`. 1: `not sent: the agent is busy or shows a dialog`. 3: `not sent: the agent is gone`. Other: `not sent:` and the first output line.
-- A send appends `HH:MM:SS foreman told <id> <role> (<n> chars)` to `loop.log` in one append write; the text is not logged. It shows in the Log view and in the ticket's lines in the Tickets view. A line whose first word after the time is `foreman` changes no ticket's phase and does not clear `LOOP DONE`.
+Watch an agent (Tickets view and Overview "In flight"):
 
-"Needs you" rows (Overview):
+- `w` watches the selected ticket's implementer, `W` its reviewer, from the `loop-handles.json` entry whose `tid` is the ticket's id. No handle: `no <role> for <id>`.
+- The Watch view shows, refreshed every second: `rex capture -s <block> -b <block> --trim` for `rex:`, `tmux capture-pane -p -t <pane>` for `tmux:`, the last screen of lines of the log for `plain:`. Gone: `<id> <role> is gone`.
+- Esc goes back to the view it came from. Every other key is ignored. Nothing typed reaches the agent.
+- Any harness: today a codex or opencode agent has a `plain:` handle and shows its log. Once TK-7 gives it a `rex:` or `tmux:` handle it shows by capture. TK-3 needs nothing from TK-7.
 
-| Row | `m` merge | `b` send back | `o` open |
-|---|---|---|---|
-| `OWNER MERGE`, PR | yes | yes | PR |
-| `NEED HUMAN`, PR | yes | yes | PR |
-| `NEED HUMAN`, no PR | `no PR for <id>` | `no PR for <id>` | issue |
-| `STALL` only | `the loop still holds <id>` | same | PR |
+Open (Overview "Needs you", `o`): `open https://github.com/<slug>/pull/<n>`, or `/issues/<issue>` with no PR. No slug: `no GitHub repo known for <project>`.
 
-- Precedence: a row whose last alert is `OWNER MERGE` or `NEED HUMAN` is that row, even with the stall flag still set. `m` and `b` also need the `owner` mark on the ticket's `loop-handles.json` entry, read at the key press and again at `y` or Enter: the driver logs the alert before it saves the mark. No mark, or no entry while a driver runs: `the loop still holds <id>`. No entry and no driver: allowed.
-- `m` reads, over REST, the PR (head sha A, `changed_files`), then every page of `/pulls/<n>/files?per_page=100`, then the PR again. A failed read, a second head that is not A, or a file count that is not `changed_files`: `cannot tell what PR #<n> changes at <sha7>: not merged`. A PR changing `docs/specs/`: `a spec PR: approve it on GitHub`. A PR changing `scripts/`, `.github/` or `.githooks/` (not the two template paths `pr-merge.sh` exempts): `changes CI rule paths: review and merge it from a terminal` (Owner decisions, 2). Else asks `merge PR #<n> at <sha7 of A>? y/n`.
-- On `y`: `KIT_MERGE_HEAD_COMMIT=<full sha> bash scripts/pr-merge.sh --wait <n>` in the repo, off the UI thread, one at a time, the row showing `merging`. So a push after the confirm is refused. Exit 0: `merged #<n>`. Exit 4: `GitHub rate limit: try again in a few minutes`. Other: `not merged:` and the first refusal line. `q` during a merge asks first.
-- `b` with no implementer handle: `no implementer for <id>: nothing posted`. Else opens a line; Enter posts a PR comment (`gh api repos/<slug>/issues/<n>/comments`) whose first line is `TK-OWNER sent back`, then tells the implementer: `The owner sent PR #<n> back. Read the newest "TK-OWNER sent back" comment, do what it asks, push, then stop and wait.` A failed post: `not posted:` and why, nobody told. A failed tell: `note posted, agent not told: <why>; t sends a line`. The row stays in "Needs you".
-- `o` runs `open https://github.com/<slug>/pull/<n>`, or `/issues/<issue>` with no PR. No slug: `no GitHub repo known for <project>`.
-
-Out of scope: a project the app does not list yet, the chat pane and main session, the plan flow, releases, any change to `loop.py`, `agent.sh` or `pr-merge.sh`.
+Out of scope: typing to any agent, merging or sending back from the app, and any change to the kit's scripts. Passing a line down belongs to the main session spec.
 
 ## Owner decisions
 
-1. **UI with no design file.** Accept the keys (`S`, `X`, `t`, `T`, `m`, `b`, `o`), the copy and the row table above as the UI contract, checked by test screens and PR shots? Recommended: yes. Alternative: a `docs/design/` file first.
-2. **Merges the app refuses.** Refuse spec PRs and CI rule path PRs, leaving them to GitHub and a terminal? Recommended: yes in this spec. Alternative: a later spec adds a review step that records the reviewed sha and passes `--allow-ci-change`.
-3. **Board settings.** A board owner and number saved per project in the app, checked against the repo before each start and set in the loop's environment? Recommended: yes. Alternative: each repo's `board.sh` default, set once by its setup, with the same check (this repo's still names `your-login`).
-4. **Permission flags.** `RUN_TICKETS_FLAGS` only from the app's environment? Recommended: yes. Alternative: a Config row.
-5. **First prompt.** Start the orchestrator with `/run-tickets`? Recommended: yes. Alternative: no prompt; the owner types.
-6. **What the app writes.** Today it writes only the owner's copy, on save (`apps/foreman/README.md`, line 3). This adds `foreman-orchestrator.json` and `foreman-orchestrator.pid` in the loop folder, `board.toml` beside the owner's copy, and `foreman told` lines in the driver's `loop.log`, without the text sent. Recommended: as pinned, README updated. Alternative: keep sends in a file of the app's own, or log the text.
-7. **After a send back.** The ticket stays with the owner and the driver does not review it again? Recommended: yes. Alternative: a later spec changes `loop.py` to hand it back.
+1. **No design file.** Take the keys (`S`, `X`, `w`, `W`, `o`, Esc) and the copy above as the UI contract, checked by test screens and PR shots? Recommended: yes. Alternative: a design file first.
+2. **First prompt.** Start the orchestrator with `/run-tickets` so the driver starts untouched? Recommended: yes. Alternative: no prompt.
+3. **Board.** Pass no `BOARD_*`, so each repo's `board.sh` default names its board? Recommended: yes; this repo's still says `your-login` and must be set before TK-5. Alternative: pass the app's `BOARD_*`, one board for every project.
 
 ## Open questions
 
-- Does the driver the orchestrator starts see `RUN_TICKETS_CONFIG` and `REX_SESSION`, and is `claude` its ancestor? `SKILL.md` says a background task gets the session's environment. On this Mac, a Claude Code shell command's parent is `claude` (checked by hand), but not yet a background task's. TK-6 settles it. Reading another process's environment with `ps -E` showed nothing here, so ownership is by ancestry, not an environment marker.
-- Does `rex send` with a block id as the session reach a tab the app did not start? TK-6 settles it.
-- How long a real `pr-merge.sh --wait` runs, and does the UI stay usable? TK-6 settles it.
-- Does `tell` reach a real codex or opencode agent? Not settled here: it waits for group 2's real-agent box.
-- `board.sh` still names the placeholder owner `your-login`, and issue #13 is not on a board. The owner sets the board up and saves it in the app before TK-6.
+- Does closing the orchestrator tab end the driver? `SKILL.md` says so. TK-5 settles it; if not, Stop reports the pid and does nothing more.
+- Does a driver started this way read `RUN_TICKETS_CONFIG`? TK-5 settles it by the model the agents run.
+- `rex capture` with a block id as the session works on this Mac (checked by hand on the drafter's own tab); a tab in another Rex session is checked in TK-5.
 
 ## Must not change
 
-- No earlier spec exists. What the app does today stays: no repo file is written, the copy goes under `--config-root`, the views, keys and `--status` output in `apps/foreman/README.md`, and the three driver lines it shows.
-- The kit's interfaces: `orchestrator.sh` arguments, `agent.sh tell` exits, `pr-merge.sh` flags and exits, the driver's `loop.log` lines.
+No earlier spec. What the app does today stays: no repo file written, the owner's copy as the only file the app writes, the current views, keys, `--status` output and driver lines.
 
 ## Verification
 
-- Unit (`cargo test`, run by `scripts/test.sh`): fake `rex` and `tmux` on `PATH` that run the pane command with the environment they were given, `RUN_TICKETS_CLAUDE` naming a fake claude that records its `--model` and `RUN_TICKETS_CONFIG`, fake `gh`, `open`, `ps` and `scripts/pr-merge.sh` that record their input. Tests: the start environment with and without a copy, with stale `BOARD_*` inherited; two repos with overlapping issue numbers and their own boards, each started with and without a copy, each child seeing only its own board; a board holding another repo's issue refused; every refusal; the record and its `config` value for copy, repo file and defaults; each driver line, including a stale record, a driver started later outside the app (external), a reused pid, and a pane id reused after the orchestrator exited; each stop outcome; each Config line; each tell exit; a `foreman` line appended after `LOOP DONE` keeps it done; each row of the table; a stalled row followed by `OWNER MERGE` refused before the `owner` mark is saved and allowed after; a files read cut short, paged, or with the head moving between the two PR reads; the prompt showing head A, the fake GitHub moved to head B before `y`, the app still passing `KIT_MERGE_HEAD_COMMIT=A` and showing the guard's refusal (the guard itself: `scripts/test-pr-merge.sh`); each merge exit; each send back failure.
-- Each new prompt and message drawn on `TestBackend`, in the app's one theme, with empty (no project, no rows), loading (`merging`, `orchestrator open, no driver yet`), ready and error states.
-- Integration (TK-6): a live loop in Rex on this repo, with the board set up. Fixtures, made for the run: ticket A changes the placeholder paragraph of `AGENTS.md` and the `description` in `apps/foreman/Cargo.toml`, so the loop hands it to the owner and `pr-merge.sh` owes local checks; ticket B is docs-only and is held open in review (its reviewer told from the app to wait) so the driver still has a ticket in flight at Stop. Start from the app with a saved copy naming a non-default model; the agents run that model and Config names the copy. Tell an agent; tell an agent in a Rex tab started outside the app with `agent.sh start`, and see it act on the line; open a row; send A back, see the push; merge A from the app while moving between views as its checks run; stop with B in flight, and see the driver exit and B's same handles answer 0 or 1 to `agent.sh busy`. The proof file compares each step with GitHub.
-- Negative control: the start drops `RUN_TICKETS_CONFIG` while a copy exists. The fake claude, run by the fake multiplexer, then receives the repo file's model, not the copy's, and the start test goes red.
+- Unit (`cargo test`, in `scripts/test.sh`): fake `rex` and `tmux` on `PATH` that run the pane command and record every call; a fake claude (`RUN_TICKETS_CLAUDE`) that records its `--model` and environment. Tests: the exact `<vars>` with and without a copy and with `BOARD_*` in the app's environment; each refusal; stop of a live tab, a gone tab, a tmux pane with another pid, and an app restart; a driver still running after stop; each Config line; Watch for each handle kind, a gone agent, and that the fakes saw only capture calls while keys were pressed; the two `open` URLs.
+- UI: `TestBackend` screens for the new driver lines, the stop prompt and messages, and Watch with content, empty and gone.
+- Live (TK-5): this repo in Rex, board set. Start from the app with a copy that names a non-default model, see the agents run it and Config name the copy; watch an implementer and a reviewer; open a row; stop, see the driver gone and the agents still answer `agent.sh busy`.
+- Negative control: the start drops `RUN_TICKETS_CONFIG` while a copy exists; the fake claude receives the repo file's model and the start test goes red.
 
 ## Tickets
 
-Rows in `docs/plan.md`. All touch `apps/foreman/src/`, so they run one at a time.
-
-- TK-1 board check, start, record, driver line, stop. Done when the board, start, record, ownership, driver line and stop tests above pass, with the negative control.
-- TK-2 Config lines and the board rows. Done when a test shows each Config line for copy, repo file, defaults, a starting loop and an external driver, and the board rows save to `board.toml`.
-- TK-3 send a line. Done when the tell tests and the `LOOP DONE` test pass.
-- TK-4 merge. Done when the row table, precedence, files read, head A to B and exit tests pass.
-- TK-5 send back and open. Done when the row table tests for `b` and `o` and the failure tests pass.
-- TK-6 live run. Done when its proof file records each integration step, the first three open questions are answered in `docs/implementation-notes/SPEC-001-steer-loop-from-app.md`, and the README and roadmap say what is built. The codex and opencode question stays open.
+- TK-1 start, stop, driver lines. Done when the start, refusal and stop tests pass, with the negative control.
+- TK-2 Config line. Done when the Config tests pass.
+- TK-3 Watch view. Done when the Watch tests pass.
+- TK-4 open a row in the browser. Done when the `open` tests pass.
+- TK-5 live run, README and roadmap updated. Done when its proof file records each live step and answers the open questions.
