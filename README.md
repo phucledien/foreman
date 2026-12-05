@@ -71,6 +71,7 @@ The guide is [docs/SETUP.md](docs/SETUP.md). It copies the kit, creates the boar
 | [`scripts/check.sh`](scripts/check.sh), [`pr-shape.sh`](scripts/pr-shape.sh), [`check-doc-links.sh`](scripts/check-doc-links.sh) | The checks before a push and before a merge. |
 | [`scripts/negctl.sh`](scripts/negctl.sh) | Runs a negative control and prints the proof block. |
 | [`scripts/agent-guard.sh`](scripts/agent-guard.sh) | A Claude Code hook that blocks a bare `gh pr merge`, a push to `main` and a commit on `main`. |
+| [`apps/loop-tui/`](apps/loop-tui/README.md) | A terminal app that shows every project's loop and what waits on you. Read-only, built with Rust. Not copied into a project: run it from the kit. |
 | [`scripts/test.sh`](scripts/test.sh) | A stub. Your build and test commands go here. |
 | `scripts/test-*.sh`, `run-tickets/test-*.sh` | One test per script, with fake `gh`, `git` and agents. No network. |
 | [`AGENTS.md`](AGENTS.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`docs/`](docs/README.md) | The rules agents work by, and templates for the plan, specs, proof files and tracking. |
@@ -90,6 +91,7 @@ bash scripts/board.sh list                          # the board, grouped by stat
 tail -f "${TMPDIR:-/tmp}/ticket-loop/loop.log"      # what the driver did, one line per step
 bash scripts/pr-merge.sh --dry-run --all            # a verdict for every open PR, merges nothing
 bash scripts/pr-merge.sh --wait <number>            # merge one yourself
+(cd apps/loop-tui && cargo run --release)           # every project and what waits on you, in one screen
 ```
 
 Three log lines mean something is yours: `OWNER MERGE`, `NEED HUMAN` and `STALL`. The orchestrator watches for them and tells you.
