@@ -1,8 +1,8 @@
 #!/bin/bash
 # state.sh - what the review loop owes next for one branch, read from PR comments only.
 #
-#   bash .claude/skills/run-tickets/state.sh <branch> [issue]
-#   bash .claude/skills/run-tickets/state.sh --help
+#   bash .agents/skills/run-tickets/state.sh <branch> [issue]
+#   bash .agents/skills/run-tickets/state.sh --help
 #
 # Prints one line:
 #   wait-impl         no open PR on the branch, or no "TK-IMPL ready" comment yet

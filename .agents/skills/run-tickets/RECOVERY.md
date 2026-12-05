@@ -8,7 +8,7 @@ Read with `SKILL.md`, section 2.
 
 ```sh
 RUN_TICKETS_NOTE='The PR is #<pr> and review round <n-1> is answered. Skip the opening steps. Re-review and post "TK-REVIEW round=<n> verdict=...".' \
-  bash .claude/skills/run-tickets/agent.sh start review <id> <issue> <branch> reviewer
+  bash .agents/skills/run-tickets/agent.sh start review <id> <issue> <branch> reviewer
 ```
 
 For an implementer the note names the round it owes: `... Read "TK-REVIEW round=<n>", handle it and post "TK-RESPONSE round=<n>". Do not post "TK-IMPL ready" again.`
@@ -33,8 +33,8 @@ Its background task ended (your session is told, with its output), the check in 
 
 The driver closes a merged ticket's agents itself, and those of a ticket it handed to the owner once that ticket is over (its issue closed, or every PR on its branch merged or closed). A tab can still be left: a close that failed (`close failed` in `loop.log`), a run with `RUN_TICKETS_KEEP_TABS=1`, a ticket the owner finished after the driver ended, or a run from before the driver kept those handles. Leave the tabs of a ticket in Need human or still In review alone: the owner may want to talk to that agent.
 
-- Run `python3 .claude/skills/run-tickets/loop.py --sweep`, or start the driver again: both close the agents of every branch `loop-handles.json` marks as merged, and of every branch marked owner whose ticket is over.
-- Or close one by hand with its handle (the `started <id> ... (<handle>)` line in `loop.log`, or `loop-handles.json`): `bash .claude/skills/run-tickets/agent.sh close <handle>`. It exits 0 once the agent is gone and refuses, exit 1, a handle it did not start; it keeps the handles it started in `${TMPDIR}/run-tickets/started`.
+- Run `python3 .agents/skills/run-tickets/loop.py --sweep`, or start the driver again: both close the agents of every branch `loop-handles.json` marks as merged, and of every branch marked owner whose ticket is over.
+- Or close one by hand with its handle (the `started <id> ... (<handle>)` line in `loop.log`, or `loop-handles.json`): `bash .agents/skills/run-tickets/agent.sh close <handle>`. It exits 0 once the agent is gone and refuses, exit 1, a handle it did not start; it keeps the handles it started in `${TMPDIR}/run-tickets/started`.
 - A tab `agent.sh` refuses (started before it kept that list): check on the board that the ticket is Done, then close the tab named `<id> impl` yourself. Rex: `rex window ls -s "$REX_SESSION"` lists the tabs, `rex window close -s "$REX_SESSION" <id>` closes one. tmux: `tmux kill-window -t '<id> impl'`. Plain: the agent ends by itself; `${TMPDIR}/run-tickets/<session>.pid` holds the pid of one that still runs.
 
 ## A worktree left behind
@@ -47,4 +47,4 @@ The driver closes a merged ticket's agents itself, and those of a ticket it hand
 
 ## Tests
 
-`bash .claude/skills/run-tickets/test-state.sh` proves the round logic, the 3 round limit included, against canned comments. `bash .claude/skills/run-tickets/test-wait.sh` proves `wait.sh` against a stub. `bash .claude/skills/run-tickets/test-agent.sh` proves tool detection, the plain and tmux tools with a fake agent, and `close` for each tool (Rex against a fake `rex`). `bash .claude/skills/run-tickets/test-loop.sh` proves the driver's merge waits, refusals, retries, owner merges, stalls, restarts and tab closing with fake `gh`, `git`, `board.sh`, `agent.sh`, `pr-merge.sh` and a fake clock. Starting and messaging a real Rex pane is proven by use only. `scripts/check.sh` does not run these four (it runs only `scripts/test-*.sh`, and changing it is the owner's): run them yourself when you change the skill.
+`bash .agents/skills/run-tickets/test-state.sh` proves the round logic, the 3 round limit included, against canned comments. `bash .agents/skills/run-tickets/test-wait.sh` proves `wait.sh` against a stub. `bash .agents/skills/run-tickets/test-agent.sh` proves tool detection, the plain and tmux tools with a fake agent, and `close` for each tool (Rex against a fake `rex`). `bash .agents/skills/run-tickets/test-loop.sh` proves the driver's merge waits, refusals, retries, owner merges, stalls, restarts and tab closing with fake `gh`, `git`, `board.sh`, `agent.sh`, `pr-merge.sh` and a fake clock. Starting and messaging a real Rex pane is proven by use only. `scripts/check.sh` does not run these four (it runs only `scripts/test-*.sh`, and changing it is the owner's): run them yourself when you change the skill.

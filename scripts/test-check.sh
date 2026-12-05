@@ -335,7 +335,7 @@ $(grep -Eo '\]\([a-z0-9-]+\.md\)' "$MEM/MEMORY.md" | sed 's/^](//; s/)$//')
 EOF
 
 # 16. each project skill: name matches its folder, a description, under 90 lines
-for s in "$ROOT"/.claude/skills/*/SKILL.md; do
+for s in "$ROOT"/.agents/skills/*/SKILL.md; do
     d="$(basename "$(dirname "$s")")"
     expect "skill $d: first line is the frontmatter fence" [ "$(sed -n 1p "$s")" = "---" ]
     expect "skill $d: name matches the folder" grep -Fxq "name: $d" "$s"
@@ -343,7 +343,7 @@ for s in "$ROOT"/.claude/skills/*/SKILL.md; do
     expect "skill $d: under 90 lines" [ "$(wc -l <"$s")" -lt 90 ]
     expect "skill $d: has a Done when check" grep -Fq 'Done when' "$s"
 done
-expect "skill ship-pr exists" [ -f "$ROOT/.claude/skills/ship-pr/SKILL.md" ]
+expect "skill ship-pr exists" [ -f "$ROOT/.agents/skills/ship-pr/SKILL.md" ]
 
 # 17. AGENTS.md keeps its title on line 1 and the section order
 A="$ROOT/AGENTS.md"

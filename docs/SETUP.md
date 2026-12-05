@@ -25,7 +25,8 @@ Take decisions and descriptions from the owner's words. Do not invent them.
 
 In the target, on a branch (never on `main` when the repo already has commits). Copy each path to the same path:
 
-- `.claude/skills/run-tickets/` and `.claude/skills/ship-pr/`
+- `.agents/skills/run-tickets/` and `.agents/skills/ship-pr/`
+- the link `.claude/skills`, which is how Claude Code finds those two (`mkdir -p .claude && ln -s ../.agents/skills .claude/skills`; when the target already has a `.claude/skills` folder, link each skill inside it instead)
 - `.claude/settings.json` (the lessons hook and the guard hook; merge it by hand when the target already has one)
 - `.claude/memory/`
 - `scripts/` (in a target that already has a `scripts/test.sh`, keep the target's)
@@ -52,7 +53,7 @@ The kit ships with placeholder names: prefix `TK`, owner `your-login`, board num
 
 ```sh
 rg -l -0 'your-login|your_login|ticket-loop|\bTK[-_]|tk-test-|BOARD_NUMBER|BOARD_OWNER_KIND' \
-    scripts .claude .github AGENTS.md CONTRIBUTING.md docs \
+    scripts .agents .claude .github AGENTS.md CONTRIBUTING.md docs \
   | PREFIX=AB OWNER=my-login KIND=users NUMBER=3 SLUG=my-app xargs -0 perl -pi setup/rename.pl
 ```
 
@@ -71,7 +72,7 @@ rg -l -0 'your-login|your_login|ticket-loop|\bTK[-_]|tk-test-|BOARD_NUMBER|BOARD
 - **`docs/SYSTEM-DESIGN.md`**: the owner's decisions, and every open question as a research ticket, not a decision.
 - **`docs/plan.md`**: milestones, specs and tickets. It stays a draft until the owner approves it.
 - **`docs/design/`**: the design files, when the project has a UI.
-- **Prompts** in `.claude/skills/run-tickets/prompts/`: add what an agent must stop and ask about in this project. An iOS project also sets `RUN_TICKETS_SIMS` (`loop.py --help`).
+- **Prompts** in `.agents/skills/run-tickets/prompts/`: add what an agent must stop and ask about in this project. An iOS project also sets `RUN_TICKETS_SIMS` (`loop.py --help`).
 - **`README.md`**: the project's own.
 
 ## 6. Check
@@ -79,7 +80,7 @@ rg -l -0 'your-login|your_login|ticket-loop|\bTK[-_]|tk-test-|BOARD_NUMBER|BOARD
 Run every one and report each exit code. Fix what fails before the first push.
 
 ```sh
-for t in scripts/test-*.sh .claude/skills/run-tickets/test-*.sh; do bash "$t" >/dev/null 2>&1; echo "$? $t"; done
+for t in scripts/test-*.sh .agents/skills/run-tickets/test-*.sh; do bash "$t" >/dev/null 2>&1; echo "$? $t"; done
 git add -A                        # check-doc-links reads tracked files
 bash scripts/check-doc-links.sh
 bash scripts/secret-scan.sh --all   # every tracked file, before anything is pushed
@@ -114,10 +115,10 @@ After the owner approves `docs/plan.md`:
 
 ## 9. Start
 
-Open one Claude Code session in the main checkout, in the terminal tool the owner uses (`bash .claude/skills/run-tickets/orchestrator.sh` starts it on the model `agents.toml` names for the orchestrator), and give it this:
+Open one Claude Code session in the main checkout, in the terminal tool the owner uses (`bash .agents/skills/run-tickets/orchestrator.sh` starts it on the model `agents.toml` names for the orchestrator), and give it this:
 
 ```text
-Run the ticket loop for this repo: follow .claude/skills/run-tickets/SKILL.md.
+Run the ticket loop for this repo: follow .agents/skills/run-tickets/SKILL.md.
 Workers run with RUN_TICKETS_FLAGS=<the owner's flags> and RUN_TICKETS_MAX_ACTIVE=3.
 Ready tickets: <ids>. Spec issues to draft: <ids>. PRs already waiting on me: <numbers or none>.
 Tell me only when something is mine: a PR to merge, a ticket in Need human, a blocked agent.

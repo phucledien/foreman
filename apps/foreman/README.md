@@ -24,7 +24,7 @@ It lists every `<name>-loop` folder under `$TMPDIR` that holds a `loop.log`, and
 | `1` | Overview | "Needs you" first (an owner merge, an escalation, a stall), then the tickets the driver holds now, the driver's pid or its absence, and the tail of the log |
 | `2` | Tickets | Every ticket in the log with its PR and state, and the selected one's own log lines |
 | `3` | Log | The whole log, the three alert lines in red |
-| `4` | Config | Which harness and model run each role, and the two limits for Claude agents, from your own copy if you saved one, else from the repo's `.claude/skills/run-tickets/agents.toml`. You can change them here |
+| `4` | Config | Which harness and model run each role, and the two limits for Claude agents, from your own copy if you saved one, else from the repo's `.agents/skills/run-tickets/agents.toml`. You can change them here |
 
 `h` and `l` change the view, `j` and `k` move, `p` or tab changes the project, `r` asks GitHub again.
 

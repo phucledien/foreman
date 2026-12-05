@@ -3,7 +3,7 @@
 # and a fake clock (RUN_TICKETS_NOW). The real state.sh reads the fake comments. No
 # network, no agents, no simulator.
 #
-#   bash .claude/skills/run-tickets/test-loop.sh
+#   bash .agents/skills/run-tickets/test-loop.sh
 #
 # Exit 0 when every case passes.
 set -uo pipefail
@@ -21,8 +21,8 @@ check() {
 }
 
 R="$T/repo" F="$T/fake" BIN="$T/bin"
-mkdir -p "$R/.claude/skills/run-tickets" "$R/scripts" "$F/gh" "$BIN"
-cp "$src/loop.py" "$src/state.sh" "$R/.claude/skills/run-tickets/"
+mkdir -p "$R/.agents/skills/run-tickets" "$R/scripts" "$F/gh" "$BIN"
+cp "$src/loop.py" "$src/state.sh" "$R/.agents/skills/run-tickets/"
 
 cat >"$BIN/gh" <<'EOF'
 #!/bin/bash
@@ -59,7 +59,7 @@ cat >"$BIN/xcrun" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >>"$FAKE/xcrun.calls"
 EOF
-cat >"$R/.claude/skills/run-tickets/agent.sh" <<'EOF'
+cat >"$R/.agents/skills/run-tickets/agent.sh" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >>"$FAKE/agent.calls"
 case "$1" in
@@ -88,7 +88,7 @@ rc="$(cat "$FAKE/merge.rc" 2>/dev/null || echo 1)"
 if [ "$rc" = 0 ]; then cp "$FAKE/gh/pulls_7_merged" "$FAKE/gh/pulls_7"; fi
 exit "$rc"
 EOF
-chmod +x "$BIN"/* "$R/scripts/"*.sh "$R/.claude/skills/run-tickets/agent.sh"
+chmod +x "$BIN"/* "$R/scripts/"*.sh "$R/.agents/skills/run-tickets/agent.sh"
 
 export FAKE="$F" PATH="$BIN:$PATH" RUN_TICKETS_STATE_DIR="$T/state" RUN_TICKETS_MERGE_SIM=none RUN_TICKETS_SIMS="Fake Phone"
 unset RUN_TICKETS_NOW REX_SESSION TMUX BOARD_OWNER BOARD_NUMBER
@@ -124,8 +124,8 @@ if len(sys.argv) > 3:
 json.dump(h, open(sys.argv[1], "w"))
 PY
 }
-pass_at() { RUN_TICKETS_NOW="$1" python3 -I "$R/.claude/skills/run-tickets/loop.py" --once >>"$F/loop.out" 2>&1; }
-sweep_at() { RUN_TICKETS_NOW="$1" python3 -I "$R/.claude/skills/run-tickets/loop.py" --sweep >>"$F/loop.out" 2>&1; }
+pass_at() { RUN_TICKETS_NOW="$1" python3 -I "$R/.agents/skills/run-tickets/loop.py" --once >>"$F/loop.out" 2>&1; }
+sweep_at() { RUN_TICKETS_NOW="$1" python3 -I "$R/.agents/skills/run-tickets/loop.py" --sweep >>"$F/loop.out" 2>&1; }
 hv() { python3 -I -c 'import json,sys; t=json.load(open(sys.argv[1])).get("feat/x"); print("gone" if t is None else t.get(sys.argv[2], ""))' "$S/loop-handles.json" "$1"; }
 merges() { count "$F/merge.calls" ' 7$'; }
 closes() { count "$F/agent.calls" '^close '; }
@@ -483,7 +483,7 @@ echo 0 >"$F/busy"
 hold "src/app/"
 ready2 'src/app/login.swift' 'docs/a.md'
 printf 'import os, sys\nsys.path.insert(0, sys.argv[1])\nos.environ["RUN_TICKETS_NOW"] = sys.argv[2]\nimport loop\nh = loop.load()\nrun = {"finished": {}, "owner_stops": 0, "tried": set(), "waits": set()}\nloop.one_pass(h, run)\nloop.one_pass(h, run)\n' >"$T/twice.py"
-python3 "$T/twice.py" "$R/.claude/skills/run-tickets" "$T0" >>"$F/loop.out" 2>&1
+python3 "$T/twice.py" "$R/.agents/skills/run-tickets" "$T0" >>"$F/loop.out" 2>&1
 check "overlap: two passes of one driver log WAIT once" [ "$(count "$S/loop.log" 'WAIT TK-50')" = 1 ]
 check "overlap: the ticket is read again on each pass, not given up" [ "$(count "$F/gh.calls" 'issues/50$')" = 2 ]
 
@@ -533,9 +533,9 @@ check "overlap: an issue body with CRLF line ends is read the same" bash -c "[ '
 
 REALGIT="$(PATH="${PATH#"$BIN":}" command -v git)"
 G="$T/real"
-mkdir -p "$G/.claude/skills/run-tickets" "$T/realbin" "$T/realstate"
+mkdir -p "$G/.agents/skills/run-tickets" "$T/realbin" "$T/realstate"
 ln -s "$REALGIT" "$T/realbin/git"
-cp "$src/loop.py" "$G/.claude/skills/run-tickets/"
+cp "$src/loop.py" "$G/.agents/skills/run-tickets/"
 rg() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "$REALGIT" -C "$G" "$@"; }
 rg init -q
 rg symbolic-ref HEAD refs/heads/main
@@ -551,20 +551,20 @@ printf 'more\n' >>"$G/.claude/worktrees/ahead/a.txt"
 "$REALGIT" -C "$G/.claude/worktrees/ahead" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false commit -q -am "local only"
 BASE_SHA="$(rg rev-parse main)"
 printf 'import sys\nsys.path.insert(0, sys.argv[1])\nimport loop\nfor b in ("clean", "dirty", "ahead"):\n    loop.tidy("feat/" + b, "TK-" + b, "merged:" + sys.argv[2])\nloop.tidy("feat/clean2", "TK-none", "closed")\n' >"$T/tidy.py"
-PATH="$T/realbin:${PATH#"$BIN":}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null RUN_TICKETS_STATE_DIR="$T/realstate" python3 "$T/tidy.py" "$G/.claude/skills/run-tickets" "$BASE_SHA" >>"$F/loop.out" 2>&1
+PATH="$T/realbin:${PATH#"$BIN":}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null RUN_TICKETS_STATE_DIR="$T/realstate" python3 "$T/tidy.py" "$G/.agents/skills/run-tickets" "$BASE_SHA" >>"$F/loop.out" 2>&1
 check "real git: a clean worktree at the merged head is removed with its branch" bash -c "[ ! -d '$G/.claude/worktrees/clean' ] && ! '$REALGIT' -C '$G' rev-parse --verify --quiet refs/heads/feat/clean"
 check "real git: a worktree with an untracked file is kept, with its branch, and logged" bash -c "[ -f '$G/.claude/worktrees/dirty/untracked.txt' ] && '$REALGIT' -C '$G' rev-parse --verify --quiet refs/heads/feat/dirty && grep -q 'kept TK-dirty worktree' '$T/realstate/loop.log'"
 check "real git: a branch with a commit that was never merged is kept after its worktree goes" bash -c "[ ! -d '$G/.claude/worktrees/ahead' ] && '$REALGIT' -C '$G' rev-parse --verify --quiet refs/heads/feat/ahead && grep -q 'removed TK-ahead worktree; kept branch feat/ahead' '$T/realstate/loop.log'"
 
 mkdir -p "$T/tmp"
-(unset RUN_TICKETS_STATE_DIR; TMPDIR="$T/tmp" python3 -I "$R/.claude/skills/run-tickets/loop.py" --once >/dev/null 2>&1)
+(unset RUN_TICKETS_STATE_DIR; TMPDIR="$T/tmp" python3 -I "$R/.agents/skills/run-tickets/loop.py" --once >/dev/null 2>&1)
 check "with no RUN_TICKETS_STATE_DIR the files go under ${TMPDIR}/ticket-loop" [ -d "$T/tmp/ticket-loop" ]
 check "no working file is written inside the repo" bash -c "[ -z \"\$(find '$R' -name 'loop-handles.json' -o -name 'loop.log' -o -name 'state-pr.json' | head -1)\" ]"
 
 check "every gh call went to the fake REST api" bash -c "! grep -v '^api ' '$F/gh.calls'"
-check "loop.py starts with no Python warning" bash -c "[ -z \"\$(python3 -I -W error '$R/.claude/skills/run-tickets/loop.py' --help 2>&1 >/dev/null)\" ] && python3 -I -W error '$R/.claude/skills/run-tickets/loop.py' --help >/dev/null"
-check "--help shows the default state folder with no stray backslash" bash -c "python3 -I '$R/.claude/skills/run-tickets/loop.py' --help | grep -qF '(default \${TMPDIR}/ticket-loop)'"
-check "--help prints the usage header" bash -c "python3 -I '$R/.claude/skills/run-tickets/loop.py' --help | grep -q RUN_TICKETS_STATE_DIR"
+check "loop.py starts with no Python warning" bash -c "[ -z \"\$(python3 -I -W error '$R/.agents/skills/run-tickets/loop.py' --help 2>&1 >/dev/null)\" ] && python3 -I -W error '$R/.agents/skills/run-tickets/loop.py' --help >/dev/null"
+check "--help shows the default state folder with no stray backslash" bash -c "python3 -I '$R/.agents/skills/run-tickets/loop.py' --help | grep -qF '(default \${TMPDIR}/ticket-loop)'"
+check "--help prints the usage header" bash -c "python3 -I '$R/.agents/skills/run-tickets/loop.py' --help | grep -q RUN_TICKETS_STATE_DIR"
 check "the driver names no checkout path" bash -c "! grep -q '/Users/' '$src/loop.py'"
 
 echo "failures: $fails"

@@ -5,7 +5,7 @@
 # installed, the tmux tool on a private tmux server. No network, no real agent, no real
 # Rex pane.
 #
-#   bash .claude/skills/run-tickets/test-agent.sh
+#   bash .agents/skills/run-tickets/test-agent.sh
 #
 # Exit 0 when every case passes.
 set -euo pipefail
@@ -19,11 +19,11 @@ expect() {
     if "$@" >/dev/null 2>&1; then echo "PASS  $label"; else echo "FAIL  $label"; fails=$((fails + 1)); fi
 }
 
-mkdir -p "$T/repo/.claude/skills" "$T/repo/.claude/worktrees/x" "$T/bin" "$T/tmp"
-cp -R "$src" "$T/repo/.claude/skills/run-tickets"
-rm "$T/repo/.claude/skills/run-tickets/agents.toml"
+mkdir -p "$T/repo/.agents/skills" "$T/repo/.claude/worktrees/x" "$T/bin" "$T/tmp"
+cp -R "$src" "$T/repo/.agents/skills/run-tickets"
+rm "$T/repo/.agents/skills/run-tickets/agents.toml"
 git -c init.templateDir= init -q -b main "$T/repo"
-A="$T/repo/.claude/skills/run-tickets/agent.sh"
+A="$T/repo/.agents/skills/run-tickets/agent.sh"
 
 cat > "$T/bin/claude" <<FAKE
 #!/bin/bash
@@ -391,7 +391,7 @@ seen "$T/claude.log" 1 '^ENV'
 expect "a plain session from before the file, with no saved harness: tell resumes it on Claude with the default model" grep -qx "ARGS \[-p\] \[--model\] \[claude-opus-5-5\] \[--resume\] \[$old\] \[still there\]" "$T/claude.log"
 sleep 2.5
 
-O="$T/repo/.claude/skills/run-tickets/orchestrator.sh"
+O="$T/repo/.agents/skills/run-tickets/orchestrator.sh"
 : > "$T/claude.log"
 printf '[roles.orchestrator]\nmodel = "claude-sonnet-5-5"\n' > "$T/orch.toml"
 RUN_TICKETS_CONFIG="$T/orch.toml" RUN_TICKETS_MODEL=claude-haiku-5-5 bash "$O" --flag-x </dev/null >/dev/null 2>&1 || true

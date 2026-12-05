@@ -1,8 +1,8 @@
 #!/bin/bash
 # orchestrator.sh - start the orchestrator session on the model agents.toml names for it.
 #
-#   bash .claude/skills/run-tickets/orchestrator.sh [claude arguments]
-#   bash .claude/skills/run-tickets/orchestrator.sh --help
+#   bash .agents/skills/run-tickets/orchestrator.sh [claude arguments]
+#   bash .agents/skills/run-tickets/orchestrator.sh --help
 #
 # Run it from the main checkout, in the terminal the loop's tabs should open in. It
 # reads [roles.orchestrator] (agents.py) and replaces itself with Claude Code on that

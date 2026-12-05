@@ -31,16 +31,16 @@ flowchart LR
 | Role | What it is | What it does |
 |---|---|---|
 | Owner | You | Approves specs by merging them, answers blocked agents, merges the PRs agents may not, does the hands-on checks. |
-| Orchestrator | One Claude Code session in the main checkout, following [the run-tickets skill](../.claude/skills/run-tickets/SKILL.md) | Starts the driver and holds it, drafts specs through drafter agents, relays the owner's answers, recovers stalls, reports. Writes no ticket code. |
-| Driver | [`loop.py`](../.claude/skills/run-tickets/loop.py), a plain script, not an agent | Each pass: reads every branch's state, starts reviewers, passes rounds on, merges, hands tickets to the owner, fills free slots from Ready. |
+| Orchestrator | One Claude Code session in the main checkout, following [the run-tickets skill](../.agents/skills/run-tickets/SKILL.md) | Starts the driver and holds it, drafts specs through drafter agents, relays the owner's answers, recovers stalls, reports. Writes no ticket code. |
+| Driver | [`loop.py`](../.agents/skills/run-tickets/loop.py), a plain script, not an agent | Each pass: reads every branch's state, starts reviewers, passes rounds on, merges, hands tickets to the owner, fills free slots from Ready. |
 | Implementer | A Claude Code agent in the ticket's worktree | Builds the ticket, writes the proof file, opens the PR, answers review rounds. Never merges. |
 | Reviewer | A second Claude Code agent, started only when the PR is ready | Judges the PR on its own, reruns the proof, posts findings. Never edits, never merges. |
 
-Agents run in whatever terminal tool the orchestrator is in: a tab per agent in Rex, a window in tmux, or headless background sessions with a log file each. [`agent.sh`](../.claude/skills/run-tickets/agent.sh) picks. [`agents.toml`](../.claude/skills/run-tickets/agents.toml) names the harness (Claude Code, codex or opencode) and the model of each role; a codex or opencode agent always runs headless.
+Agents run in whatever terminal tool the orchestrator is in: a tab per agent in Rex, a window in tmux, or headless background sessions with a log file each. [`agent.sh`](../.agents/skills/run-tickets/agent.sh) picks. [`agents.toml`](../.agents/skills/run-tickets/agents.toml) names the harness (Claude Code, codex or opencode) and the model of each role; a codex or opencode agent always runs headless.
 
 ## The life of a ticket
 
-All loop state is in comments. Each agent ends a step by posting a comment whose first line is a marker, and [`state.sh`](../.claude/skills/run-tickets/state.sh) turns the markers of a PR into one word: what the branch owes next. Only markers posted by the login `gh` is signed in as count, and a marker out of order is ignored, so three rounds is the limit whatever gets posted.
+All loop state is in comments. Each agent ends a step by posting a comment whose first line is a marker, and [`state.sh`](../.agents/skills/run-tickets/state.sh) turns the markers of a PR into one word: what the branch owes next. Only markers posted by the login `gh` is signed in as count, and a marker out of order is ignored, so three rounds is the limit whatever gets posted.
 
 ```mermaid
 stateDiagram-v2
@@ -177,7 +177,7 @@ Three log lines mean something is yours. The orchestrator watches the driver's l
 |---|---|---|
 | `OWNER MERGE` | Approved, and the PR touches a protected path. | Read it and merge it. |
 | `NEED HUMAN` | Three rounds unresolved, a blocked agent, or three merge refusals. | Read the open point in the PR and decide. |
-| `STALL` | Approved 45 minutes ago and still open. | Ask the orchestrator; [`RECOVERY.md`](../.claude/skills/run-tickets/RECOVERY.md) has the cases. |
+| `STALL` | Approved 45 minutes ago and still open. | Ask the orchestrator; [`RECOVERY.md`](../.agents/skills/run-tickets/RECOVERY.md) has the cases. |
 
 A ticket that waits for you keeps its agents open, so you can talk to them. Once you merge or close it, the driver closes them on its next pass; when no driver runs, `loop.py --sweep` does. After a merge it also removes the ticket's worktree and local branch, unless the worktree holds changes.
 
