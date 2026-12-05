@@ -56,7 +56,7 @@ The guide is [docs/SETUP.md](docs/SETUP.md). It copies the kit, creates the boar
 |---|---|
 | Approve each spec by merging its PR | Draft the specs and review the drafts |
 | Answer a blocked agent's question | Build each ticket in its own worktree |
-| Merge PRs that touch specs, `scripts/`, `.github/`, `AGENTS.md` or the hook settings | Review each PR with an agent that did not write it |
+| Merge PRs that touch specs, `scripts/`, `.github/`, `.githooks/`, `AGENTS.md` or the hook settings | Review each PR with an agent that did not write it |
 | Decide what three rounds could not settle | Merge everything else through the merge gate |
 | Do the checks that need hands or a device | Open a "Check" ticket for each of those and keep going |
 
@@ -71,6 +71,8 @@ The guide is [docs/SETUP.md](docs/SETUP.md). It copies the kit, creates the boar
 | [`scripts/check.sh`](scripts/check.sh), [`pr-shape.sh`](scripts/pr-shape.sh), [`check-doc-links.sh`](scripts/check-doc-links.sh) | The checks before a push and before a merge. |
 | [`scripts/negctl.sh`](scripts/negctl.sh) | Runs a negative control and prints the proof block. |
 | [`scripts/agent-guard.sh`](scripts/agent-guard.sh) | A Claude Code hook that blocks a bare `gh pr merge`, a push to `main` and a commit on `main`. |
+| [`.githooks/`](.githooks/pre-push) | Git hooks for every tool and person: no commit on `main`, no push to `main`, no push that adds a secret. Turned on once per clone. |
+| [`scripts/secret-scan.sh`](scripts/secret-scan.sh) | Fails a branch that adds a line shaped like a key or a token. |
 | [`apps/foreman/`](apps/foreman/README.md) | A terminal app that shows every project's loop and what waits on you. Read-only, built with Rust. Not copied into a project: run it from the kit. |
 | [`scripts/test.sh`](scripts/test.sh) | A stub. Your build and test commands go here. |
 | `scripts/test-*.sh`, `run-tickets/test-*.sh` | One test per script, with fake `gh`, `git` and agents. No network. |

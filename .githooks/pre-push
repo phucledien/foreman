@@ -1,0 +1,41 @@
+#!/bin/bash
+# pre-push - refuse a push to main and a push that adds something shaped like a secret.
+#
+# Git hooks are off until a clone turns them on, once:
+#   git config core.hooksPath .githooks
+# Git gives one line per pushed ref on stdin: <local ref> <local sha> <remote ref> <remote sha>.
+# A push that creates main on a remote that has none is let through (a new repo).
+# The scan is scripts/secret-scan.sh over the lines the push adds; a checkout
+# without that script is not scanned. Exit 0 allows, 1 refuses.
+zero=0000000000000000000000000000000000000000
+top="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+rc=0
+while read -r _ local_sha remote_ref remote_sha; do
+    [ -n "${remote_ref-}" ] || continue
+    [ "$local_sha" != "$zero" ] || continue
+    if [ "$remote_ref" = "refs/heads/main" ] && [ "$remote_sha" != "$zero" ]; then
+        {
+            echo "pre-push: refused, this push lands on main."
+            echo "  fix: push a branch and open a PR; bash scripts/pr-merge.sh --wait <number> merges it"
+        } >&2
+        rc=1
+        continue
+    fi
+    [ -f "$top/scripts/secret-scan.sh" ] || continue
+    base="$remote_sha"
+    if [ "$base" = "$zero" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+        base="$(git merge-base origin/main "$local_sha" 2>/dev/null || true)"
+    fi
+    if [ -z "$base" ]; then
+        echo "pre-push: no base to compare ${remote_ref#refs/heads/} with, so it was not scanned" >&2
+        continue
+    fi
+    if ! out="$(bash "$top/scripts/secret-scan.sh" "$base" "$local_sha" 2>&1)"; then
+        {
+            printf '%s\n' "$out"
+            echo "pre-push: refused, the push to ${remote_ref#refs/heads/} adds what looks like a secret."
+        } >&2
+        rc=1
+    fi
+done
+exit "$rc"

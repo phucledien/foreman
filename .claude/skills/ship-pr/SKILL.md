@@ -31,6 +31,8 @@ A change in behavior owes `docs/verification/<slug>.md` with a green run and a n
 
 ## 5. Check and open the PR
 
+Once per clone, turn the git hooks on: `git config core.hooksPath .githooks`. They refuse a commit on `main`, a push to `main` and a push that adds a secret, for every tool and person.
+
 ```sh
 bash scripts/check.sh
 git push -u origin <type>/<slug>
@@ -45,7 +47,7 @@ The body follows `.github/pull_request_template.md` and says `Closes #<issue>`. 
 bash scripts/pr-merge.sh --wait <n>
 ```
 
-Never a bare `gh pr merge`. Until CI is added, the script runs `bash scripts/check.sh --all` on the PR head itself and merges when it passes, so expect a few minutes. Do not merge a spec PR (`docs/specs/`): the owner's merge is the approval. A PR that changes `scripts/` or `.github/` waits for the owner's `--allow-ci-change=<sha>`.
+Never a bare `gh pr merge`. Until CI is added, the script runs `bash scripts/check.sh --all` on the PR head itself and merges when it passes, so expect a few minutes. Do not merge a spec PR (`docs/specs/`): the owner's merge is the approval. A PR that changes `scripts/`, `.github/` or `.githooks/` waits for the owner's `--allow-ci-change=<sha>`.
 
 ## Done when
 

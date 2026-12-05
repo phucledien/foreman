@@ -92,7 +92,7 @@ new_repo() {
     mkdir -p "$R/scripts"
     git -C "$R" init -q --template=
     git -C "$R" symbolic-ref HEAD refs/heads/main
-    cp "$ROOT/scripts/check.sh" "$ROOT/scripts/check-doc-links.sh" "$ROOT/scripts/pr-shape.sh" "$R/scripts/"
+    cp "$ROOT/scripts/check.sh" "$ROOT/scripts/check-doc-links.sh" "$ROOT/scripts/pr-shape.sh" "$ROOT/scripts/secret-scan.sh" "$R/scripts/"
     [ "${NO_TEST_STUB-}" = "1" ] || stub scripts/test.sh 0 "** TEST SUCCEEDED **"
     put README.md "readme"
     put docs/verification/old.md "old proof"
@@ -139,6 +139,17 @@ run_check badlink "$T/bin-nogh"
 expect "broken doc link: exit 1" [ "$rc" -eq 1 ]
 expect "broken doc link: file:line: target" has badlink "docs/a.md:1: gone.md"
 expect "broken doc link: names the fix" has badlink "doc links: a relative link in a doc points at nothing"
+
+# 1c. a line shaped like a token fails the check, by file and line, without printing it
+new_repo
+TOKEN="gh""p_$(printf '%36s' '' | tr ' ' a)"
+put docs/a.md "token: $TOKEN"
+commit_all "docs: add a page"
+run_check secret "$T/bin-nogh"
+expect "added token: exit 1" [ "$rc" -eq 1 ]
+expect "added token: file and line" has secret "docs/a.md:1: looks like a GitHub token"
+expect "added token: names the check" has secret "secret-scan: a line this branch adds looks like a secret"
+expect "added token: the value is not printed" lacks secret "$TOKEN"
 
 # 2. a changed script with no proof: fails and names the fix
 new_repo

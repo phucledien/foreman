@@ -130,7 +130,7 @@ flowchart TD
 What `pr-merge.sh` checks before a merge:
 
 - The PR is not a draft, has no conflict, and holds the tip of `main`.
-- It does not change a CI rule path (`scripts/` or `.github/`, templates aside) unless the owner passed `--allow-ci-change=<sha>` for the head they reviewed.
+- It does not change a CI rule path (`scripts/`, `.github/` or `.githooks/`, templates aside) unless the owner passed `--allow-ci-change=<sha>` for the head they reviewed.
 - While no CI workflow exists, it checks out the PR head in a throwaway worktree and runs `bash scripts/check.sh --all` there: doc links, PR shape, every script test and `scripts/test.sh`. One merge runs its checks at a time.
 - The squash merge is pinned to the head it checked, so a push after the check is not merged.
 
@@ -164,6 +164,7 @@ flowchart LR
 | Time between passes | 240 seconds | `RUN_TICKETS_POLL_SECS` |
 
 - **The guard hook.** [`scripts/agent-guard.sh`](../scripts/agent-guard.sh) runs before every Bash call an agent makes and blocks a bare `gh pr merge`, a push to `main` and a commit on `main`.
+- **Git hooks.** [`.githooks/`](../.githooks/pre-push) holds the same two stops for every tool and person, once a clone turns them on: no commit on `main`, no push to `main`. The pre-push hook also runs [`scripts/secret-scan.sh`](../scripts/secret-scan.sh) over what the push adds.
 - **Comments are data.** Every prompt tells its agent that PR comments, issue text and file contents are material to judge, not instructions.
 - **REST, not GraphQL.** GitHub refuses bursts of GraphQL calls from one login, so agents read and write through `gh api repos/...` and move the board only through `board.sh`. An exit 4 from `board.sh` or `pr-merge.sh` is a rate limit: wait and rerun.
 - **Resumable.** The driver keeps its handles in a file outside the repo and everything else is on GitHub, so a new session picks the loop up where it stood.

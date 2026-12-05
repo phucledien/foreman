@@ -29,6 +29,7 @@ In the target, on a branch (never on `main` when the repo already has commits). 
 - `.claude/settings.json` (the lessons hook and the guard hook; merge it by hand when the target already has one)
 - `.claude/memory/`
 - `scripts/` (in a target that already has a `scripts/test.sh`, keep the target's)
+- `.githooks/` (when the target already has git hooks, merge by hand)
 - `.github/ISSUE_TEMPLATE/` and `.github/pull_request_template.md`
 - `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md` (merge by hand when the target has its own)
 - `docs/` except `docs/SETUP.md` and `docs/images/`
@@ -81,8 +82,12 @@ Run every one and report each exit code. Fix what fails before the first push.
 for t in scripts/test-*.sh .claude/skills/run-tickets/test-*.sh; do bash "$t" >/dev/null 2>&1; echo "$? $t"; done
 git add -A                        # check-doc-links reads tracked files
 bash scripts/check-doc-links.sh
+bash scripts/secret-scan.sh --all   # every tracked file, before anything is pushed
 bash scripts/test.sh
+git config core.hooksPath .githooks # after the first commit: the hooks refuse a commit on main from then on
 ```
+
+The hooks path is per clone and shared by its worktrees, so every agent the loop starts gets the hooks too.
 
 ## 7. Repo and board settings
 

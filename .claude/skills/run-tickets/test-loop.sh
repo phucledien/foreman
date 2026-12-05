@@ -199,7 +199,7 @@ mark "$HEAD_A"
 pass_at "$T0"
 check "restart: a saved mark with no refusal time does not block a try" [ "$(merges)" = 1 ]
 
-for p in docs/specs/SPEC-001-x.md scripts/board.sh .github/workflows/ci.yml AGENTS.md .claude/settings.json; do
+for p in docs/specs/SPEC-001-x.md scripts/board.sh .github/workflows/ci.yml .githooks/pre-push AGENTS.md .claude/settings.json; do
     reset "$p"
     echo 0 >"$F/merge.rc"
     pass_at "$T0"
