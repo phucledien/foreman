@@ -1,4 +1,4 @@
-# loop-tui
+# foreman
 
 A terminal app that shows what the ticket loop is doing on every project on this machine, and what waits on you. It reads the files the driver already writes. It writes nothing and needs no service.
 
@@ -9,7 +9,7 @@ It is a first cut: a viewer. Editing the config, starting the loop and sending a
 Needs [Rust](https://rustup.rs) 1.85 or later.
 
 ```sh
-cd apps/loop-tui
+cd apps/foreman
 cargo run --release              # the app; ? shows the keys, q quits
 cargo run --release -- --status  # the same overview as text, for a script or an agent
 cargo test

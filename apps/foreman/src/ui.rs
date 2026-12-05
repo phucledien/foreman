@@ -62,7 +62,7 @@ fn split(f: &mut Frame, area: Rect, left: u16) -> [Rect; 2] {
 }
 
 fn draw_top(f: &mut Frame, app: &App, area: Rect) {
-    let mut spans = vec![Span::styled(" loop-tui ", s().fg(BG).bg(FOCUS).add_modifier(Modifier::BOLD)), Span::raw(" ")];
+    let mut spans = vec![Span::styled(" foreman ", s().fg(BG).bg(FOCUS).add_modifier(Modifier::BOLD)), Span::raw(" ")];
     for (i, p) in app.projects.iter().enumerate() {
         let waiting = p.tickets.iter().filter(|t| t.needs_owner() && !crate::settled(app.pr_state.get(&p.name), t)).count();
         let busy = app.asking.get(&p.name).is_some_and(|n| *n > 0);

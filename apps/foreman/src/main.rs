@@ -172,12 +172,12 @@ fn main() {
             }
             "-h" | "--help" => {
                 println!(
-                    "loop-tui [--status] [--state-root DIR] [--projects DIR]\n\n--status prints the overview as text and exits. Give it after the other two.\n\nA read-only view over the ticket loop. It lists every <name>-loop folder under\n--state-root (default $TMPDIR) that holds a loop.log, and pairs it with the repo\n--projects/<name> (default ~/Projects). Press ? inside for the keys."
+                    "foreman [--status] [--state-root DIR] [--projects DIR]\n\n--status prints the overview as text and exits. Give it after the other two.\n\nA read-only view over the ticket loop. It lists every <name>-loop folder under\n--state-root (default $TMPDIR) that holds a loop.log, and pairs it with the repo\n--projects/<name> (default ~/Projects). Press ? inside for the keys."
                 );
                 return;
             }
             other => {
-                eprintln!("loop-tui: unknown argument {other}");
+                eprintln!("foreman: unknown argument {other}");
                 std::process::exit(2);
             }
         }
@@ -188,7 +188,7 @@ fn main() {
     let result = run(&mut terminal, &mut app);
     ratatui::restore();
     if let Err(e) = result {
-        eprintln!("loop-tui: {e}");
+        eprintln!("foreman: {e}");
         std::process::exit(1);
     }
 }

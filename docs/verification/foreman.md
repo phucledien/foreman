@@ -1,4 +1,4 @@
-# loop-tui: a read-only terminal view of the loop
+# foreman: a read-only terminal view of the loop
 
 Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0.
 
@@ -20,7 +20,7 @@ Not covered by a test: the GitHub check itself (`gh api`), finding the driver pr
 
 Break: the log reader no longer knows the `OWNER MERGE` line.
 
-Command: bash scripts/negctl.sh "cargo test --quiet --manifest-path apps/loop-tui/Cargo.toml" "perl -pi -e 's/\"OWNER MERGE\"/\"OWNER MERGX\"/' apps/loop-tui/src/data.rs"
+Command: bash scripts/negctl.sh "cargo test --quiet --manifest-path apps/foreman/Cargo.toml" "perl -pi -e 's/\"OWNER MERGE\"/\"OWNER MERGX\"/' apps/foreman/src/data.rs"
 Exit: 101
 Output:
 ```text
@@ -30,7 +30,7 @@ failures:
 
 test result: FAILED. 7 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
 
-error: test failed, to rerun pass `--bin loop-tui`
+error: test failed, to rerun pass `--bin foreman`
 ```
 Verdict: RED, as expected
 
@@ -40,7 +40,7 @@ The output is the red run from its `failures:` line on; the lines before it were
 
 A state folder `demo-loop` with a seven-line `loop.log`: one owner merge, one need human, one ticket in review. No repo beside it, so GitHub is not asked.
 
-Command: apps/loop-tui/target/release/loop-tui --state-root <dir>/state --projects <dir>/projects --status
+Command: apps/foreman/target/release/foreman --state-root <dir>/state --projects <dir>/projects --status
 Exit: 0
 Output:
 ```text
@@ -52,7 +52,7 @@ Verdict: GREEN
 
 ## Final green run
 
-Command: cargo test --manifest-path apps/loop-tui/Cargo.toml
+Command: cargo test --manifest-path apps/foreman/Cargo.toml
 Exit: 0
 Output:
 ```text
