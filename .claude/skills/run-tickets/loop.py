@@ -2,6 +2,7 @@
 
     python3 .claude/skills/run-tickets/loop.py          run passes until no branch is in flight
     python3 .claude/skills/run-tickets/loop.py --once   run one pass and exit
+    python3 .claude/skills/run-tickets/loop.py --sweep  close the agents of finished tickets and exit
     python3 .claude/skills/run-tickets/loop.py --help
 
 Run it from the main checkout; it finds the repo root from its own path. Each pass reads
@@ -12,9 +13,14 @@ agent.sh.
 
 After a merge (and its follow-up issue, if one is owed) it closes the ticket's implementer
 and reviewer and logs "closed <id> tabs". A merged branch stays in loop-handles.json,
-marked merged, until its agents are closed, and on start the driver closes the agents of
-every branch so marked. It closes nothing for a ticket that went to the owner or is still
-open, a merged ticket whose follow-up issue could not be made included ("kept <id> tabs").
+marked merged, until its agents are closed. A ticket handed to the owner (OWNER MERGE,
+NEED HUMAN) keeps its agents, because the owner may want to talk to them; its branch stays
+in loop-handles.json, marked owner, and takes no slot. Every pass, every start and
+--sweep close the agents of each branch marked merged, and of each branch marked owner
+once GitHub says the ticket is over: its issue is closed, or every PR on its branch is
+merged or closed. A read that fails closes nothing. A merged ticket whose follow-up issue
+could not be made ("kept <id> tabs") waits for its issue to close. A ticket in review whose
+PR was merged or closed by hand is closed the same way ("ENDED <id>") and frees its slot.
 
 Working files live in RUN_TICKETS_STATE_DIR (default ${TMPDIR}/ticket-loop):
 loop-handles.json (the agent handles and merge marks per branch; a restart reads it and
@@ -31,7 +37,7 @@ Settings, from the environment:
   RUN_TICKETS_POLL_SECS    seconds between passes (default 240)
   RUN_TICKETS_FLAGS, RUN_TICKETS_DEVICE, RUN_TICKETS_MODEL, RUN_TICKETS_TOOL
                            passed on to agent.sh (its --help)
-  RUN_TICKETS_KEEP_TABS    1 closes no agent, after a merge or on start (default: close them)
+  RUN_TICKETS_KEEP_TABS    1 closes no agent, on any pass, start or sweep (default: close them)
   RUN_TICKETS_NOW          epoch seconds to use as the time (the test's clock)
 
 Log lines that need the owner: OWNER MERGE, NEED HUMAN, STALL.
@@ -241,7 +247,7 @@ def tell(handle, msg):
 
 
 def active(h):
-    return {b: t for b, t in h.items() if not t.get("merged")}
+    return {b: t for b, t in h.items() if not t.get("merged") and not t.get("owner")}
 
 
 def close_tabs(branch, t, h):
@@ -260,6 +266,21 @@ def close_tabs(branch, t, h):
         log("closed %s tabs" % t["tid"])
         del h[branch]
     save(h)
+
+
+def ended(branch, t):
+    issue = rest("%s/issues/%s" % (REPO, t["issue"]))
+    if issue and issue.get("state") == "closed":
+        return True
+    if t.get("wait_issue"):
+        return False
+    prs = rest("%s/pulls?state=all&head={owner}:%s" % (REPO, branch))
+    return bool(prs) and all(p.get("state") == "closed" for p in prs)
+
+
+def sweep(h):
+    for branch in [b for b, t in h.items() if t.get("merged") or (t.get("owner") and not KEEP_TABS and ended(b, t))]:
+        close_tabs(branch, h[branch], h)
 
 
 def add_to_board(issue_id):
@@ -385,8 +406,14 @@ def step(branch, t, h, run):
         return
     if st.startswith("done"):
         run["finished"][t["tid"]] = st
-        del h[branch]
+        t["owner"] = now()
         save(h)
+        return
+    if st == "wait-impl" and not pr and t.get("acted", "").startswith(("review", "respond")) and ended(branch, t):
+        log("ENDED %s: its PR was merged or closed outside the loop" % t["tid"])
+        run["finished"][t["tid"]] = "ended"
+        t["merged"] = now()
+        close_tabs(branch, t, h)
         return
     if st in ("escalate", "blocked"):
         if st == "escalate":
@@ -394,7 +421,7 @@ def step(branch, t, h, run):
         need_human(t, pr, st)
         run["finished"][t["tid"]] = st
         run["owner_stops"] += 1
-        del h[branch]
+        t["owner"] = now()
         save(h)
         return
     if st.startswith("resolved"):
@@ -412,12 +439,13 @@ def step(branch, t, h, run):
             if t.get("merged"):
                 close_tabs(branch, t, h)
             else:
-                del h[branch]
+                t["owner"] = now()
+                t["wait_issue"] = True
                 save(h)
         elif out in ("owner", "escalated"):
             run["finished"][t["tid"]] = out
             run["owner_stops"] += 1
-            del h[branch]
+            t["owner"] = now()
             save(h)
         return
     if t["acted"] == st:
@@ -448,6 +476,7 @@ def room(h):
 
 
 def one_pass(h, run):
+    sweep(h)
     for branch in list(active(h)):
         step(branch, h[branch], h, run)
     if run["owner_stops"] < STOP_AFTER and room(h):
@@ -468,13 +497,14 @@ def main(argv):
     if argv[1:2] in (["-h"], ["--help"]):
         print(__doc__.strip())
         return 0
-    if argv[1:] not in ([], ["--once"]):
-        sys.stderr.write("loop: unknown arguments %s (use --once or --help)\n" % " ".join(argv[1:]))
+    if argv[1:] not in ([], ["--once"], ["--sweep"]):
+        sys.stderr.write("loop: unknown arguments %s (use --once, --sweep or --help)\n" % " ".join(argv[1:]))
         return 2
     os.makedirs(STATE_DIR, exist_ok=True)
     h = load()
-    for branch in [b for b, t in h.items() if t.get("merged")]:
-        close_tabs(branch, h[branch], h)
+    if argv[1:] == ["--sweep"]:
+        sweep(h)
+        return 0
     run = {"finished": {}, "owner_stops": 0, "tried": set()}
     while True:
         one_pass(h, run)

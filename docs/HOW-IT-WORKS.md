@@ -178,4 +178,6 @@ Three log lines mean something is yours. The orchestrator watches the driver's l
 | `NEED HUMAN` | Three rounds unresolved, a blocked agent, or three merge refusals. | Read the open point in the PR and decide. |
 | `STALL` | Approved 45 minutes ago and still open. | Ask the orchestrator; [`RECOVERY.md`](../.claude/skills/run-tickets/RECOVERY.md) has the cases. |
 
+A ticket that waits for you keeps its agents open, so you can talk to them. Once you merge or close it, the driver closes them on its next pass; when no driver runs, `loop.py --sweep` does.
+
 When Ready is empty and nothing is in flight, the orchestrator sends one digest: each PR, its state, and what waits on you.
