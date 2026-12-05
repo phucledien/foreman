@@ -18,6 +18,11 @@ expect() {
     shift
     if "$@" >/dev/null 2>&1; then echo "PASS  $label"; else echo "FAIL  $label"; fails=$((fails + 1)); fi
 }
+pane_id() {
+    local ref
+    IFS= read -r ref <"$1" || return 1
+    printf '%s\n' "${ref##*|}"
+}
 
 mkdir -p "$T/repo/.agents/skills" "$T/repo/.claude/worktrees/x" "$T/bin" "$T/tmp"
 cp -R "$src" "$T/repo/.agents/skills/run-tickets"
@@ -225,6 +230,7 @@ seen() {
 export FAKE_DIR="$T"
 cat > "$T/bin/codex" <<'FAKE'
 #!/bin/bash
+echo $$ >> "$FAKE_DIR/codex.pids"
 line=ARGS
 for a in "$@"; do line="$line [$(printf '%s' "$a" | head -1)]"; done
 printf '%s\nENV advisor-off=%s cwd=%s\n' "$line" "${CLAUDE_CODE_DISABLE_ADVISOR_TOOL:-}" "$(basename "$PWD")" >> "$FAKE_DIR/codex.log"
@@ -424,7 +430,8 @@ expect "orchestrator.sh: another harness for the orchestrator: exit 2" [ "$rc" -
 
 if command -v tmux >/dev/null 2>&1; then
     real_tmux="$(command -v tmux)"
-    printf '#!/bin/bash\nexec "%s" -L "tk-test-%s" -f /dev/null "$@"\n' "$real_tmux" "$$" > "$T/bin/tmux"
+    # shellcheck disable=SC2016
+    printf '#!/bin/bash\nif [ -f "%s/fail-split" ] && [ "$1" = split-window ]; then exit 1; fi\nexec "%s" -L "tk-test-%s" -f /dev/null "$@"\n' "$T" "$real_tmux" "$$" > "$T/bin/tmux"
     chmod +x "$T/bin/tmux"
     tmux new-session -d -s t -x 200 -y 50
     : > "$T/claude.log"
@@ -447,6 +454,8 @@ if command -v tmux >/dev/null 2>&1; then
     h2="$(bash "$A" start review TK-2 42 docs/x reviewer --beside "$h")"
     sleep 0.5
     expect "tmux --beside: a second pane in the same window" bash -c "[ \"\$(tmux list-panes -t '${h#tmux:}' -F '#{pane_id}' | wc -l | tr -d ' ')\" = 2 ] && [ '$h2' != '$h' ]"
+    expect "tmux --beside: the reviewer pane is labelled" [ "$(tmux display-message -p -t "${h2#tmux:}" '#{pane_title}')" = "TK-2 review" ]
+    expect "tmux --beside: the label sits on a visible border" [ "$(tmux show-options -w -t "${h2#tmux:}" pane-border-status)" = "pane-border-status top" ]
     touch "$T/dialog"
     h3="$(bash "$A" start impl TK-3 43 docs/x implementer)"
     sleep 3
@@ -469,9 +478,17 @@ if command -v tmux >/dev/null 2>&1; then
     expect "tmux close: a pane agent.sh did not start: exit 1" [ "$rc" -eq 1 ]
     expect "tmux close: that pane is left open" bash -c "tmux list-panes -a -F '#{pane_id}' | grep -qx '$other'"
     expect "tmux close: a handle agent.sh did not start that is gone already: exit 0" bash "$A" close tmux:%999
-    echo "tmux:$other 1" >> "$T/tmp/run-tickets/started"
-    expect "tmux close: a handle saved under another tmux server is gone: exit 0" bash "$A" close "tmux:$other"
+    rc=0
+    bash "$A" close "tmux:" >/dev/null 2>&1 || rc=$?
+    expect "tmux close: an empty pane id is refused" [ "$rc" -eq 2 ]
+    expect "tmux close: an empty pane id kills nothing" bash -c "tmux list-panes -a -F '#{pane_id}' | grep -qx '$other'"
+    printf 'tmux:%s 1 -\n' "$other" >> "$T/tmp/run-tickets/started"
+    rc=0
+    bash "$A" close "tmux:$other" >/dev/null 2>&1 || rc=$?
+    expect "tmux close: a record from another server: exit 1, nothing closed" [ "$rc" -eq 1 ]
     expect "tmux close: the pane now under that id is left open" bash -c "tmux list-panes -a -F '#{pane_id}' | grep -qx '$other'"
+    printf 'tmux:%%999 1 /nonexistent/tmux-socket\n' >> "$T/tmp/run-tickets/started"
+    expect "tmux close: a pane whose server is gone: exit 0" bash "$A" close tmux:%999
     export RUN_TICKETS_CONFIG="$T/mixed.toml"
     : > "$T/codex.log"
     tc="$(bash "$A" start review TK-16 56 docs/x reviewer 2>/dev/null)"
@@ -481,7 +498,8 @@ if command -v tmux >/dev/null 2>&1; then
     bash "$A" tell "$tc" "one line"
     seen "$T/codex.log" 2
     expect "tmux: tell reaches the codex agent by resuming its session" grep -qx "ARGS \[exec\] \[resume\] \[--json\] \[-m\] \[gpt-6.2-sol\] \[thread-123\] \[one line\]" "$T/codex.log"
-    expect "tmux: close of a codex agent kills the pane that tailed its log" bash -c "pane=\$(cat '$T/tmp/run-tickets/${tc#plain:}.pane') && bash '$A' close '$tc' && ! tmux list-panes -a -F '#{pane_id}' | grep -qx \"\${pane#tmux:}\""
+    tc_pane="$(pane_id "$T/tmp/run-tickets/${tc#plain:}.pane")"
+    expect "tmux: close of a codex agent kills the pane that tailed its log" bash -c "bash '$A' close '$tc' && ! tmux list-panes -a -F '#{pane_id}' | grep -qx '$tc_pane'"
     : > "$T/opencode.log"
     to="$(bash "$A" start impl TK-17 57 docs/x implementer 2>/dev/null)"
     seen "$T/opencode.log" 1
@@ -490,7 +508,79 @@ if command -v tmux >/dev/null 2>&1; then
     bash "$A" tell "$to" "one line"
     seen "$T/opencode.log" 2
     expect "tmux: tell reaches the opencode agent by continuing its session" grep -qx "ARGS \[run\] \[--format\] \[json\] \[-m\] \[opencode/deepseek-v4.1-flash\] \[-s\] \[ses_abc\] \[one line\]" "$T/opencode.log"
-    expect "tmux: close of an opencode agent kills the pane that tailed its log" bash -c "pane=\$(cat '$T/tmp/run-tickets/${to#plain:}.pane') && bash '$A' close '$to' && ! tmux list-panes -a -F '#{pane_id}' | grep -qx \"\${pane#tmux:}\""
+    to_pane="$(pane_id "$T/tmp/run-tickets/${to#plain:}.pane")"
+    expect "tmux: close of an opencode agent kills the pane that tailed its log" bash -c "bash '$A' close '$to' && ! tmux list-panes -a -F '#{pane_id}' | grep -qx '$to_pane'"
+    : > "$T/opencode.log"
+    : > "$T/codex.log"
+    ti="$(bash "$A" start impl TK-18 58 docs/x implementer 2>/dev/null)"
+    seen "$T/opencode.log" 1
+    tr="$(bash "$A" start review TK-18 58 docs/x reviewer --beside "$ti" 2>/dev/null)"
+    seen "$T/codex.log" 1
+    ti_pane="$(pane_id "$T/tmp/run-tickets/${ti#plain:}.pane")"
+    tr_pane="$(pane_id "$T/tmp/run-tickets/${tr#plain:}.pane")"
+    expect "tmux --beside: a codex reviewer splits beside an opencode implementer" bash -c "[ '$ti_pane' != '$tr_pane' ] && [ \"\$(tmux display-message -p -t '$ti_pane' '#{window_id}')\" = \"\$(tmux display-message -p -t '$tr_pane' '#{window_id}')\" ]"
+    expect "tmux --beside: the split reviewer pane is labelled" [ "$(tmux display-message -p -t "$tr_pane" '#{pane_title}')" = "TK-18 review" ]
+    expect "tmux --beside: the split label sits on a visible border" [ "$(tmux show-options -w -t "$tr_pane" pane-border-status)" = "pane-border-status top" ]
+    sleep 1.2
+    expect "tmux --beside: the reviewer pane shows its agent's log" bash -c "tmux capture-pane -p -t '$tr_pane' | grep -q 'thread-123'"
+    expect "tmux --beside: the implementer pane shows its agent's log" bash -c "tmux capture-pane -p -t '$ti_pane' | grep -q 'ses_abc'"
+    expect "tmux --beside: close kills the reviewer pane" bash -c "bash '$A' close '$tr' && ! tmux list-panes -a -F '#{pane_id}' | grep -qx '$tr_pane'"
+    expect "tmux --beside: close kills the implementer pane" bash -c "bash '$A' close '$ti' && ! tmux list-panes -a -F '#{pane_id}' | grep -qx '$ti_pane'"
+    keep="$(tmux new-window -d -n keep -P -F '#{pane_id}' sleep 30)"
+    : > "$T/codex.pids"
+    before_pids="$(find "$T/tmp/run-tickets" -name '*.pid' | wc -l | tr -d ' ')"
+    touch "$T/fail-split"
+    rc=0
+    RUN_TICKETS_CONFIG="$T/mixed.toml" bash "$A" start review TK-20 60 docs/x reviewer --beside "tmux:$keep" >/dev/null 2>&1 || rc=$?
+    rm -f "$T/fail-split"
+    sleep 0.2
+    expect "tmux --beside: a split that fails fails the start" [ "$rc" -ne 0 ]
+    expect "tmux --beside: the failed start left no agent process" bash -c "[ ! -s '$T/codex.pids' ] || ! kill -0 \"\$(tail -1 '$T/codex.pids')\""
+    expect "tmux --beside: the failed start left no pid record" [ "$(find "$T/tmp/run-tickets" -name '*.pid' | wc -l | tr -d ' ')" = "$before_pids" ]
+    expect "tmux --beside: the failed start left the target pane open" bash -c "tmux list-panes -a -F '#{pane_id}' | grep -qx '$keep'"
+    touch "$T/fail-split"
+    rc=0
+    RUN_TICKETS_CONFIG="$T/mixed.toml" RUN_TICKETS_REVIEW_HARNESS=claude bash "$A" start review TK-21 61 docs/x reviewer --beside "tmux:$keep" >/dev/null 2>&1 || rc=$?
+    rm -f "$T/fail-split"
+    expect "tmux --beside: a split that fails fails a Claude start too" [ "$rc" -ne 0 ]
+    expect "tmux --beside: the failed Claude start left the target pane open" bash -c "tmux list-panes -a -F '#{pane_id}' | grep -qx '$keep'"
+    : > "$T/codex.log"
+    hk="$(bash "$A" start review TK-22 62 docs/x reviewer 2>/dev/null)"
+    seen "$T/codex.log" 1
+    hk_pane="$(pane_id "$T/tmp/run-tickets/${hk#plain:}.pane")"
+    mkdir -p "$T/bin2"
+    cat > "$T/bin2/tmux" <<WRAP
+#!/bin/bash
+for a in "\$@"; do
+    [ "\$a" = -S ] && exec "$real_tmux" -f /dev/null "\$@"
+done
+exec "$real_tmux" -L "tk-test-b-$$" -f /dev/null "\$@"
+WRAP
+    chmod +x "$T/bin2/tmux"
+    "$T/bin2/tmux" new-session -d -s b -x 100 -y 30
+    n=0
+    while [ "$n" -lt 30 ] && ! "$T/bin2/tmux" list-panes -a -F '#{pane_id}' | grep -qx "$hk_pane"; do
+        "$T/bin2/tmux" new-window -d sleep 30
+        n=$((n + 1))
+    done
+    rc=0
+    PATH="$T/bin2:$PATH" bash "$A" close "$hk" >/dev/null 2>&1 || rc=$?
+    expect "tmux close: a handle closes on the server that holds its pane" [ "$rc" -eq 0 ]
+    expect "tmux close: the pane on the recorded server is gone" bash -c "! tmux list-panes -a -F '#{pane_id}' | grep -qx '$hk_pane'"
+    expect "tmux close: the same pane id on another server is left open" bash -c "'$T/bin2/tmux' list-panes -a -F '#{pane_id}' | grep -qx '$hk_pane'"
+    : > "$T/codex.log"
+    tp="$(bash "$A" start review TK-23 63 docs/x reviewer 2>/dev/null)"
+    seen "$T/codex.log" 1
+    ref="$(cat "$T/tmp/run-tickets/${tp#plain:}.pane")"
+    IFS='|' read -r _ sock tp_pane <<< "${ref#tmux:}"
+    printf 'tmux:0|%s|%s\n' "$sock" "$tp_pane" > "$T/tmp/run-tickets/${tp#plain:}.pane"
+    rc=0
+    bash "$A" close "$tp" >/dev/null 2>&1 || rc=$?
+    expect "tmux close: a pane whose server record does not match is left open" [ "$rc" -eq 1 ]
+    expect "tmux close: the cleanup record is kept for a retry" bash -c "[ -f '$T/tmp/run-tickets/${tp#plain:}.pane' ] && tmux list-panes -a -F '#{pane_id}' | grep -qx '$tp_pane'"
+    printf 'tmux:%s|%s|%s\n' "$(tmux display-message -p '#{pid}')" "$sock" "$tp_pane" > "$T/tmp/run-tickets/${tp#plain:}.pane"
+    expect "tmux close: a retry with the right record closes the pane" bash -c "bash '$A' close '$tp' && ! tmux list-panes -a -F '#{pane_id}' | grep -qx '$tp_pane'"
+    "$T/bin2/tmux" kill-server 2>/dev/null || true
     unset RUN_TICKETS_CONFIG
     tmux kill-server || true
 else
