@@ -75,7 +75,25 @@ What you should have to do: pick the project, say what you want in a line or two
 
 Until this is built, the way to do it is by hand: tell the project's orchestrator what you want in its own session, or file the issue yourself. A feature needs a spec you approve before its tickets move to Ready.
 
-## 6. More than one machine
+## 6. Release a version
+
+Nothing in this group is built, in the app or in the kit. The loop ends at a merge to `main`; it has no idea of a version, a staging site or production.
+
+What you should have to do: say "release notes-app", read what is in it, try it on staging, and say yes to production. The yes to production is always yours.
+
+- [ ] The project says how it ships. Done when a file in the repo names the steps for each place (staging, production, an app store build) as commands, set up once, and the app reads it. Every project ships its own way, so the app runs your commands and does not invent them.
+- [ ] See what is in the release. Done when the app lists the merged tickets since the last release, any that are still in flight or waiting on you, and any hands-on check not yet done.
+- [ ] Cut the version. Done when one request picks the next version number, writes the change notes from the merged tickets, and tags the commit, after you confirm the number and the notes.
+- [ ] Ship to staging. Done when the app runs the staging steps, shows each step's result, and stops on the first failure with the output.
+- [ ] Check staging. Done when the hands-on checks of the tickets in this release are one list you tick off, and a failed check becomes a fix ticket through group 5, case B.
+- [ ] Ship to production. Done when production runs only after your explicit yes for this version, never from a message on the board or from an agent, and uses the commit that was on staging.
+- [ ] Know what is live. Done when the Overview shows, per project, which version is on staging and which on production, and how many merged tickets are not yet released.
+- [ ] Go back. Done when one request puts the previous version back on production, if the project's file says how.
+- [ ] Keep building meanwhile. Done when the loop keeps merging to `main` during a release and none of it reaches the version already cut.
+
+Until this is built, a release is by hand: stop merging what you do not want in it, tag the commit, and run your own deploy commands.
+
+## 7. More than one machine
 
 Nothing in this group is built or designed in detail.
 
@@ -84,4 +102,4 @@ Nothing in this group is built or designed in detail.
 
 ## Order
 
-Group 3 first, since a main session needs a way to start a loop and to send a message. Then group 4, then group 5. The open boxes in groups 1 and 2 fit in beside them. Group 6 waits until one machine is not enough.
+Group 3 first, since a main session needs a way to start a loop and to send a message. Then group 4, then group 5. The open boxes in groups 1 and 2 fit in beside them. Group 6 can come any time after group 3, since it needs only a way to run a command from the app. Group 7 waits until one machine is not enough.
