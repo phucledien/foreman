@@ -1,0 +1,236 @@
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Flex, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
+
+use crate::data::{Phase, Project, Ticket};
+use crate::theme::{BG, BORDER, DIM, FOAM, FOCUS, GOLD, HEADER, IRIS, LOVE, MUTED, PANEL, SELECTED, SUBTLE, TEXT};
+use crate::{App, VIEWS};
+
+fn s() -> Style {
+    Style::new()
+}
+
+fn phase_color(t: &Ticket) -> Color {
+    if t.stalled && t.phase != Phase::Merged {
+        return LOVE;
+    }
+    match t.phase {
+        Phase::OwnerMerge | Phase::NeedHuman => LOVE,
+        Phase::Merged => FOAM,
+        Phase::Review(_) | Phase::Respond(_) => GOLD,
+        Phase::Approved => IRIS,
+        Phase::Implementing => TEXT,
+        Phase::Other(_) => SUBTLE,
+    }
+}
+
+pub fn draw(f: &mut Frame, app: &mut App) {
+    f.render_widget(Block::new().style(s().bg(BG).fg(TEXT)), f.area());
+    let [top, main, bottom] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(f.area());
+    draw_top(f, app, top);
+    if app.projects.is_empty() {
+        let text = "No ticket loop has run on this machine yet: no <name>-loop folder with a loop.log was found. Start a loop, or point --state-root at the folder that holds them.";
+        f.render_widget(Paragraph::new(text).style(s().fg(DIM)).wrap(Wrap { trim: true }), main.inner(ratatui::layout::Margin::new(2, 1)));
+    } else {
+        match app.view {
+            0 => draw_overview(f, app, main),
+            1 => draw_tickets(f, app, main),
+            2 => draw_log(f, app, main),
+            _ => draw_config(f, app, main),
+        }
+    }
+    draw_bottom(f, app, bottom);
+    if app.help {
+        draw_help(f);
+    }
+}
+
+fn pane(f: &mut Frame, area: Rect, title: &str, right: &str) -> Rect {
+    let [head, body] = Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+    f.render_widget(Paragraph::new(Line::from(vec![Span::styled(" ⠿ ", s().fg(FOCUS)), Span::styled(title.to_string(), s().fg(TEXT).add_modifier(Modifier::BOLD))])).style(s().bg(HEADER)), head);
+    f.render_widget(Paragraph::new(Line::styled(format!("{right} "), s().fg(DIM))).right_aligned(), head);
+    body
+}
+
+fn split(f: &mut Frame, area: Rect, left: u16) -> [Rect; 2] {
+    let [l, sep, r] = Layout::horizontal([Constraint::Percentage(left), Constraint::Length(1), Constraint::Min(0)]).areas(area);
+    let bars: Vec<Line> = (0..sep.height).map(|_| Line::styled("│", s().fg(BORDER))).collect();
+    f.render_widget(Paragraph::new(bars), sep);
+    [l, r]
+}
+
+fn draw_top(f: &mut Frame, app: &App, area: Rect) {
+    let mut spans = vec![Span::styled(" foreman ", s().fg(BG).bg(FOCUS).add_modifier(Modifier::BOLD)), Span::raw(" ")];
+    for (i, p) in app.projects.iter().enumerate() {
+        let waiting = p.tickets.iter().filter(|t| t.needs_owner() && !crate::settled(app.pr_state.get(&p.name), t)).count();
+        let busy = app.asking.get(&p.name).is_some_and(|n| *n > 0);
+        let label = if busy { format!(" {} … ", p.name) } else if waiting > 0 { format!(" {} ●{} ", p.name, waiting) } else { format!(" {} ", p.name) };
+        let style = if i == app.project { s().fg(TEXT).bg(SELECTED).add_modifier(Modifier::BOLD) } else { s().fg(DIM) };
+        spans.push(Span::styled(label, style));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)).style(s().bg(PANEL)), area);
+}
+
+fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
+    let mut spans = Vec::new();
+    for (i, v) in VIEWS.iter().enumerate() {
+        let style = if i == app.view { s().fg(BG).bg(FOCUS).add_modifier(Modifier::BOLD) } else { s().fg(DIM) };
+        spans.push(Span::styled(format!(" {} {} ", i + 1, v), style));
+    }
+    let hint = if app.message.is_empty() { "  h/l view · j/k move · tab project · r read again · ? keys · q quit".to_string() } else { format!("  {}", app.message) };
+    spans.push(Span::styled(hint, s().fg(if app.message.is_empty() { MUTED } else { GOLD })));
+    f.render_widget(Paragraph::new(Line::from(spans)).style(s().bg(PANEL)), area);
+}
+
+fn ticket_line(t: &Ticket, selected: bool, width: u16) -> Line<'static> {
+    let pr = if t.pr.is_empty() { "      ".to_string() } else { format!("#{:<5}", t.pr) };
+    let mut spans = vec![
+        Span::styled(format!(" {:<8}", t.id), s().fg(TEXT).add_modifier(Modifier::BOLD)),
+        Span::styled(format!("{pr} "), s().fg(DIM)),
+        Span::styled(format!("{:<22}", t.phase.label()), s().fg(phase_color(t))),
+        Span::styled(format!("{} ", t.last), s().fg(MUTED)),
+    ];
+    let note = if t.stalled && t.phase != Phase::Merged { format!("stalled: {}", t.why) } else if !t.why.is_empty() { t.why.clone() } else { t.branch.clone() };
+    let room = (width as usize).saturating_sub(50);
+    spans.push(Span::styled(note.chars().take(room).collect::<String>(), s().fg(SUBTLE)));
+    let line = Line::from(spans);
+    if selected { line.style(s().bg(SELECTED)) } else { line }
+}
+
+fn driver_line(p: &Project) -> Line<'static> {
+    match (p.driver_pid, p.done, &p.repo) {
+        (Some(pid), _, _) => Line::from(vec![Span::styled(" ● ", s().fg(FOAM)), Span::styled(format!("driver running (pid {pid})"), s().fg(TEXT))]),
+        (None, true, _) => Line::from(vec![Span::styled(" ○ ", s().fg(DIM)), Span::styled("driver ended: LOOP DONE", s().fg(DIM))]),
+        (None, false, Some(_)) => Line::from(vec![Span::styled(" ○ ", s().fg(GOLD)), Span::styled("no driver running for this repo", s().fg(GOLD))]),
+        (None, false, None) => Line::from(vec![Span::styled(" ? ", s().fg(DIM)), Span::styled("repo not found, driver not checked", s().fg(DIM))]),
+    }
+}
+
+fn draw_overview(f: &mut Frame, app: &App, area: Rect) {
+    let Some(p) = app.current() else { return };
+    let [left, right] = split(f, area, 62);
+    let waiting = app.waiting();
+    let flying = app.in_flight();
+    let need_h = (waiting.len() as u16 + 2).clamp(3, left.height / 2);
+    let [a, b] = Layout::vertical([Constraint::Length(need_h + 1), Constraint::Min(0)]).areas(left);
+    let busy = app.asking.get(&p.name).is_some_and(|n| *n > 0);
+    let source = if busy { "asking GitHub, the list may shrink" } else if p.slug.is_some() { "checked against GitHub" } else { "from the log only" };
+    let body = pane(f, a, &format!("Needs you ({})", waiting.len()), source);
+    let mut lines: Vec<Line> = waiting.iter().enumerate().map(|(i, t)| ticket_line(t, app.row == i, body.width)).collect();
+    if lines.is_empty() {
+        lines.push(Line::styled(" Nothing waits on you.", s().fg(FOAM)));
+    }
+    f.render_widget(Paragraph::new(lines), body);
+    let body = pane(f, b, &format!("In flight ({})", flying.len()), "tickets the driver holds now");
+    let mut lines: Vec<Line> = flying.iter().enumerate().map(|(i, t)| ticket_line(t, app.row == waiting.len() + i, body.width)).collect();
+    if lines.is_empty() {
+        lines.push(Line::styled(" No ticket is in flight.", s().fg(DIM)));
+    }
+    f.render_widget(Paragraph::new(lines), body);
+
+    let body = pane(f, right, &p.name, p.slug.as_deref().unwrap_or(""));
+    let merged = p.tickets.iter().filter(|t| t.phase == Phase::Merged).count();
+    let mut lines = vec![
+        driver_line(p),
+        Line::raw(""),
+        Line::from(vec![Span::styled(format!(" {merged}"), s().fg(FOAM).add_modifier(Modifier::BOLD)), Span::styled(" merged in this log   ", s().fg(DIM)), Span::styled(format!("{}", p.tickets.len()), s().fg(TEXT).add_modifier(Modifier::BOLD)), Span::styled(" tickets seen", s().fg(DIM))]),
+        Line::raw(""),
+        Line::styled(" Last lines of the log", s().fg(SUBTLE)),
+    ];
+    let room = (body.height as usize).saturating_sub(lines.len());
+    for l in p.log.iter().rev().take(room).rev() {
+        lines.push(log_line(l));
+    }
+    f.render_widget(Paragraph::new(lines), body);
+}
+
+fn draw_tickets(f: &mut Frame, app: &App, area: Rect) {
+    let Some(p) = app.current() else { return };
+    let [left, right] = split(f, area, 58);
+    let body = pane(f, left, &format!("Tickets ({})", p.tickets.len()), "newest last");
+    let top = app.row.saturating_sub((body.height as usize).saturating_sub(1));
+    let lines: Vec<Line> = p.tickets.iter().enumerate().skip(top).take(body.height as usize).map(|(i, t)| ticket_line(t, i == app.row, body.width)).collect();
+    f.render_widget(Paragraph::new(lines), body);
+    let Some(t) = p.tickets.get(app.row) else { return };
+    let title = if t.issue.is_empty() { t.id.clone() } else { format!("{} · issue #{}", t.id, t.issue) };
+    let body = pane(f, right, &title, &t.branch);
+    let lines: Vec<Line> = t.history.iter().rev().take(body.height as usize).rev().map(|l| log_line(l)).collect();
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
+}
+
+fn log_line(l: &str) -> Line<'static> {
+    let (time, rest) = l.split_once(' ').unwrap_or(("", l));
+    let color = if rest.starts_with("OWNER MERGE") || rest.starts_with("NEED HUMAN") || rest.starts_with("STALL") {
+        LOVE
+    } else if rest.starts_with("MERGED") {
+        FOAM
+    } else if rest.starts_with("started") {
+        IRIS
+    } else if rest.contains("failed") || rest.contains("refused") {
+        GOLD
+    } else {
+        TEXT
+    };
+    Line::from(vec![Span::styled(format!(" {time} "), s().fg(MUTED)), Span::styled(rest.to_string(), s().fg(color))])
+}
+
+fn draw_log(f: &mut Frame, app: &mut App, area: Rect) {
+    let Some(p) = app.current() else { return };
+    let total = p.log.len();
+    let path = p.state_dir.join("loop.log").to_string_lossy().to_string();
+    let body = pane(f, area, &format!("Log ({total} lines)"), &path);
+    let h = body.height as usize;
+    let up = app.log_up.min(total.saturating_sub(h));
+    let end = total - up;
+    let lines: Vec<Line> = p.log[end.saturating_sub(h)..end].iter().map(|l| log_line(l)).collect();
+    f.render_widget(Paragraph::new(lines), body);
+    app.log_up = up;
+}
+
+fn draw_config(f: &mut Frame, app: &App, area: Rect) {
+    let Some(p) = app.current() else { return };
+    let repo = p.repo.as_ref().map(|r| r.to_string_lossy().to_string()).unwrap_or_default();
+    let body = pane(f, area, "Config: who runs each role", &repo);
+    let mut lines = vec![Line::raw("")];
+    if !p.config_note.is_empty() {
+        lines.push(Line::styled(format!(" {}", p.config_note), s().fg(GOLD)));
+    }
+    if !p.roles.is_empty() {
+        lines.push(Line::styled(format!(" {:<16}{:<12}{}", "role", "harness", "model"), s().fg(SUBTLE)));
+        for r in &p.roles {
+            lines.push(Line::from(vec![
+                Span::styled(format!(" {:<16}", r.name), s().fg(TEXT).add_modifier(Modifier::BOLD)),
+                Span::styled(format!("{:<12}", r.harness), s().fg(if r.harness == "claude" { IRIS } else { FOAM })),
+                Span::styled(r.model.clone(), s().fg(TEXT)),
+            ]));
+        }
+        lines.push(Line::raw(""));
+        lines.push(Line::styled(format!(" Claude agents: {}", p.claude_limits), s().fg(DIM)));
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::styled(" Read-only for now: edit .claude/skills/run-tickets/agents.toml in the repo.", s().fg(MUTED)));
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
+}
+
+fn draw_help(f: &mut Frame) {
+    let [area] = Layout::horizontal([Constraint::Length(58)]).flex(Flex::Center).areas(f.area());
+    let [area] = Layout::vertical([Constraint::Length(13)]).flex(Flex::Center).areas(area);
+    f.render_widget(Clear, area);
+    let rows = [
+        ("1 2 3 4, h l", "Overview, Tickets, Log, Config"),
+        ("tab, p", "next project"),
+        ("j k, g G", "move, or scroll the log"),
+        ("r", "read the files again and ask GitHub"),
+        ("?", "this list"),
+        ("q", "quit"),
+    ];
+    let mut lines = vec![Line::raw("")];
+    for (k, what) in rows {
+        lines.push(Line::from(vec![Span::styled(format!("  {k:<14}"), s().fg(FOCUS).add_modifier(Modifier::BOLD)), Span::styled(what, s().fg(TEXT))]));
+    }
+    lines.push(Line::raw(""));
+    lines.push(Line::styled("  This version only reads. It changes nothing.", s().fg(DIM)));
+    f.render_widget(Paragraph::new(lines).block(Block::bordered().border_type(BorderType::Rounded).border_style(s().fg(BORDER)).title(" Keys ").style(s().bg(PANEL))), area);
+}
