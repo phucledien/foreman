@@ -3,6 +3,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use toml_edit::{DocumentMut, Item, Table, value};
+
+pub const HARNESSES: [&str; 3] = ["claude", "codex", "opencode"];
+pub const ROLES: [&str; 3] = ["orchestrator", "implementer", "reviewer"];
+pub const SKILL: &str = ".claude/skills/run-tickets";
+pub const NEW_FILE: &str = "# Which harness and model each role of the ticket loop runs on.\n# harness is claude, codex or opencode. Leave model out for the harness's default.\n";
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
     Implementing,
@@ -59,11 +66,48 @@ impl Ticket {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Role {
     pub name: String,
     pub harness: String,
     pub model: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Config {
+    pub roles: Vec<Role>,
+    pub advisor: bool,
+    pub compact_at: String,
+}
+
+impl Default for Config {
+    fn default() -> Config {
+        Config { roles: ROLES.iter().map(|n| Role { name: n.to_string(), harness: "claude".into(), model: String::new() }).collect(), advisor: false, compact_at: "200000".into() }
+    }
+}
+
+pub fn compact_ok(v: &str) -> bool {
+    v == "off" || (v.chars().all(|c| c.is_ascii_digit()) && v.parse::<u64>().is_ok_and(|n| n >= 100000))
+}
+
+impl Config {
+    pub fn check(&self) -> Result<(), String> {
+        for r in &self.roles {
+            if !HARNESSES.contains(&r.harness.as_str()) {
+                return Err(format!("{} has the harness {}, which is not claude, codex or opencode", r.name, r.harness));
+            }
+            if r.name == "orchestrator" && r.harness != "claude" {
+                return Err("the orchestrator runs on claude only".into());
+            }
+            if r.model.contains(['"', '\n']) {
+                return Err(format!("the model of {} has a quote or a line break in it", r.name));
+            }
+        }
+        if !compact_ok(&self.compact_at) {
+            return Err(format!("the compact size is a token count of 100000 or more, or off, not {}", self.compact_at));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -75,9 +119,11 @@ pub struct Project {
     pub log: Vec<String>,
     pub tickets: Vec<Ticket>,
     pub in_handles: Vec<String>,
-    pub roles: Vec<Role>,
-    pub claude_limits: String,
+    pub config: Option<Config>,
+    pub editable: bool,
     pub config_note: String,
+    pub config_root: PathBuf,
+    pub config_mine: bool,
     pub driver_pid: Option<u32>,
     pub done: bool,
 }
@@ -186,24 +232,86 @@ pub fn parse_log(lines: &[String]) -> (Vec<Ticket>, bool) {
     (tickets, done)
 }
 
-pub fn parse_roles(text: &str) -> Result<(Vec<Role>, String), String> {
-    let value: toml::Value = text.parse().map_err(|e: toml::de::Error| e.message().to_string())?;
+pub fn parse_config(text: &str) -> Result<Config, String> {
+    let doc: DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.message().to_string())?;
     let mut roles = Vec::new();
-    if let Some(table) = value.get("roles").and_then(|r| r.as_table()) {
-        for (name, entry) in table {
+    if let Some(table) = doc.get("roles").and_then(|r| r.as_table_like()) {
+        for (name, entry) in table.iter() {
             roles.push(Role {
-                name: name.clone(),
+                name: name.to_string(),
                 harness: entry.get("harness").and_then(|v| v.as_str()).unwrap_or("claude").to_string(),
-                model: entry.get("model").and_then(|v| v.as_str()).unwrap_or("the harness's default").to_string(),
+                model: entry.get("model").and_then(|v| v.as_str()).unwrap_or("").to_string(),
             });
         }
     }
-    let order = ["orchestrator", "implementer", "reviewer"];
-    roles.sort_by_key(|r| (order.iter().position(|o| *o == r.name).unwrap_or(9), r.name.clone()));
-    let claude = value.get("harness").and_then(|h| h.get("claude"));
+    for name in ROLES {
+        if !roles.iter().any(|r| r.name == name) {
+            roles.push(Role { name: name.to_string(), harness: "claude".into(), model: String::new() });
+        }
+    }
+    roles.sort_by_key(|r| (ROLES.iter().position(|o| *o == r.name).unwrap_or(9), r.name.clone()));
+    let claude = doc.get("harness").and_then(|h| h.get("claude"));
     let advisor = claude.and_then(|c| c.get("advisor")).and_then(|v| v.as_bool()).unwrap_or(false);
-    let compact = claude.and_then(|c| c.get("compact_at")).map(|v| v.to_string().trim_matches('"').to_string()).unwrap_or_else(|| "200000".into());
-    Ok((roles, format!("advisor {} · context summarized at {}", if advisor { "on" } else { "off" }, compact)))
+    let compact_at = match claude.and_then(|c| c.get("compact_at")) {
+        None => "200000".to_string(),
+        Some(v) => match (v.as_integer(), v.as_str(), v.as_bool()) {
+            (Some(n), _, _) => n.to_string(),
+            (_, Some(s), _) => s.to_string(),
+            (_, _, Some(false)) => "off".to_string(),
+            _ => v.to_string().trim().to_string(),
+        },
+    };
+    Ok(Config { roles, advisor, compact_at })
+}
+
+fn table_in<'a>(parent: &'a mut Table, key: &str, implicit: bool) -> Result<&'a mut Table, String> {
+    let item = parent.entry(key).or_insert_with(|| {
+        let mut t = Table::new();
+        t.set_implicit(implicit);
+        Item::Table(t)
+    });
+    item.as_table_mut().ok_or_else(|| format!("{key} is not a table in this file, so it is left alone"))
+}
+
+pub fn new_file(cfg: &Config) -> Result<String, String> {
+    Ok(format!("{NEW_FILE}\n{}", apply_config("", cfg)?))
+}
+
+pub fn apply_config(text: &str, cfg: &Config) -> Result<String, String> {
+    cfg.check()?;
+    let mut doc: DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.message().to_string())?;
+    let was = parse_config(text)?;
+    for r in &cfg.roles {
+        let old = was.roles.iter().find(|o| o.name == r.name);
+        let listed = doc.get("roles").and_then(|x| x.get(&r.name)).is_some();
+        if old == Some(r) || (!listed && r.harness == "claude" && r.model.is_empty()) {
+            continue;
+        }
+        let roles = table_in(doc.as_table_mut(), "roles", true)?;
+        let entry = table_in(roles, &r.name, false)?;
+        if old.is_none_or(|o| o.harness != r.harness) || !entry.contains_key("harness") && r.harness != "claude" {
+            entry.insert("harness", value(r.harness.as_str()));
+        }
+        if r.model.is_empty() {
+            entry.remove("model");
+        } else if old.is_none_or(|o| o.model != r.model) {
+            entry.insert("model", value(r.model.as_str()));
+        }
+    }
+    if was.advisor != cfg.advisor || was.compact_at != cfg.compact_at {
+        let harness = table_in(doc.as_table_mut(), "harness", true)?;
+        let claude = table_in(harness, "claude", false)?;
+        if was.advisor != cfg.advisor {
+            claude.insert("advisor", value(cfg.advisor));
+        }
+        if was.compact_at != cfg.compact_at {
+            match cfg.compact_at.parse::<i64>() {
+                Ok(n) => claude.insert("compact_at", value(n)),
+                Err(_) => claude.insert("compact_at", value("off")),
+            };
+        }
+    }
+    Ok(doc.to_string())
 }
 
 fn run(cmd: &str, args: &[&str]) -> Option<String> {
@@ -228,11 +336,11 @@ fn driver_for(repo: &Path) -> Option<u32> {
 }
 
 impl Project {
-    pub fn load(state_dir: &Path, projects: &Path) -> Project {
+    pub fn load(state_dir: &Path, projects: &Path, config_root: &Path) -> Project {
         let dir_name = state_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let name = dir_name.trim_end_matches("-loop").to_string();
         let repo = Some(projects.join(&name)).filter(|p| p.join(".git").exists());
-        let mut p = Project { name, state_dir: state_dir.to_path_buf(), slug: repo.as_deref().and_then(slug_of), repo, ..Default::default() };
+        let mut p = Project { name, state_dir: state_dir.to_path_buf(), slug: repo.as_deref().and_then(slug_of), repo, config_root: config_root.to_path_buf(), ..Default::default() };
         p.refresh();
         p
     }
@@ -248,21 +356,35 @@ impl Project {
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
             .and_then(|v| v.as_object().map(|o| o.values().filter_map(|e| e.get("vk").and_then(|x| x.as_str()).map(str::to_string)).collect()))
             .unwrap_or_default();
-        self.roles.clear();
-        self.claude_limits.clear();
+        self.config = None;
+        self.editable = false;
+        self.config_mine = false;
+        let own = self.own_config();
         self.config_note = match &self.repo {
             None => "no repo found for this state folder, so its config is not shown".into(),
-            Some(repo) => match fs::read_to_string(repo.join(".claude/skills/run-tickets/agents.toml")) {
-                Err(_) => "no agents.toml in this repo's main checkout: every role runs on the loop's built-in default".into(),
-                Ok(text) => match parse_roles(&text) {
-                    Ok((roles, limits)) => {
-                        self.roles = roles;
-                        self.claude_limits = limits;
-                        String::new()
+            Some(repo) => {
+                let skill = repo.join(SKILL);
+                self.editable = skill.join("agents.py").exists();
+                self.config_mine = own.as_ref().is_some_and(|o| o.exists());
+                let path = own.filter(|_| self.config_mine).unwrap_or_else(|| skill.join("agents.toml"));
+                match fs::read_to_string(&path) {
+                    Err(_) if self.editable => {
+                        self.config = Some(Config::default());
+                        "no agents.toml yet: these are the loop's defaults, and s writes your own file".into()
                     }
-                    Err(e) => format!("agents.toml does not parse: {e}"),
-                },
-            },
+                    Err(_) => "this repo's loop does not read an agents.toml (no agents.py beside agent.sh), so there is nothing to set here".into(),
+                    Ok(text) => match parse_config(&text) {
+                        Ok(cfg) => {
+                            self.config = Some(cfg);
+                            if self.editable { String::new() } else { "this repo's loop has no agents.py to read the file, so it is shown and not changed".into() }
+                        }
+                        Err(e) => {
+                            self.editable = false;
+                            format!("{} does not parse, fix it by hand: {e}", path.display())
+                        }
+                    },
+                }
+            }
         };
         self.driver_pid = self.repo.as_deref().and_then(driver_for);
     }
@@ -282,12 +404,61 @@ impl Project {
     }
 }
 
-pub fn discover(state_root: &Path, projects: &Path) -> Vec<Project> {
+pub fn discover(state_root: &Path, projects: &Path, config_root: &Path) -> Vec<Project> {
     let mut dirs: Vec<PathBuf> = fs::read_dir(state_root)
         .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with("-loop")) && p.join("loop.log").exists()).collect())
         .unwrap_or_default();
     dirs.sort();
-    dirs.iter().map(|d| Project::load(d, projects)).collect()
+    dirs.iter().map(|d| Project::load(d, projects, config_root)).collect()
+}
+
+pub fn default_config_root() -> PathBuf {
+    let base = std::env::var("XDG_CONFIG_HOME").ok().filter(|v| !v.is_empty()).map(PathBuf::from);
+    base.unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config")).join("foreman")
+}
+
+pub fn for_eyes(path: &Path) -> String {
+    let text = path.to_string_lossy().to_string();
+    match std::env::var("HOME").ok().filter(|h| !h.is_empty()).and_then(|h| text.strip_prefix(&h).map(str::to_string)) {
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => text,
+    }
+}
+
+pub fn for_shell(path: &Path) -> String {
+    let text = path.to_string_lossy().to_string();
+    match std::env::var("HOME").ok().filter(|h| !h.is_empty()).and_then(|h| text.strip_prefix(&h).map(str::to_string)) {
+        Some(rest) if rest.starts_with('/') => format!("\"$HOME{rest}\""),
+        _ => format!("\"{text}\""),
+    }
+}
+
+impl Project {
+    pub fn own_config(&self) -> Option<PathBuf> {
+        if self.config_root.as_os_str().is_empty() || self.name.is_empty() {
+            return None;
+        }
+        Some(self.config_root.join(&self.name).join("agents.toml"))
+    }
+
+    pub fn save_config(&self, cfg: &Config) -> Result<PathBuf, String> {
+        let repo = self.repo.as_ref().ok_or("no repo found for this project")?;
+        if !self.editable {
+            return Err("this repo's loop does not read an agents.toml".into());
+        }
+        let path = self.own_config().ok_or("no folder to keep your config in")?;
+        let seed = fs::read_to_string(&path).or_else(|_| fs::read_to_string(repo.join(SKILL).join("agents.toml")));
+        let new = match seed {
+            Ok(old) => apply_config(&old, cfg)?,
+            Err(_) => new_file(cfg)?,
+        };
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
+        }
+        let tmp = path.with_extension("toml.tmp");
+        fs::write(&tmp, new).and_then(|_| fs::rename(&tmp, &path)).map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        Ok(path)
+    }
 }
 
 #[cfg(test)]
@@ -355,15 +526,58 @@ mod tests {
         assert_eq!(t[0].pr, "");
     }
 
+    const FILE: &str = "# who runs what\n[roles.reviewer]\nharness = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n# the lead\n[roles.orchestrator]\nmodel = \"claude-opus-5-5\"\n\n[harness.claude]\nadvisor = false\ncompact_at = 200000\n";
+
     #[test]
     fn roles_from_the_config_file() {
-        let (roles, limits) = parse_roles(
-            "[roles.reviewer]\nharness = \"codex\"\nmodel = \"gpt-6.2-sol\"\n[roles.orchestrator]\nmodel = \"claude-opus-5-5\"\n[roles.implementer]\nharness = \"opencode\"\n[harness.claude]\nadvisor = false\ncompact_at = 200000\n",
-        )
-        .unwrap();
-        let got: Vec<(&str, &str)> = roles.iter().map(|r| (r.name.as_str(), r.harness.as_str())).collect();
-        assert_eq!(got, [("orchestrator", "claude"), ("implementer", "opencode"), ("reviewer", "codex")]);
-        assert_eq!(limits, "advisor off · context summarized at 200000");
-        assert!(parse_roles("[roles").is_err());
+        let cfg = parse_config(FILE).unwrap();
+        let got: Vec<(&str, &str, &str)> = cfg.roles.iter().map(|r| (r.name.as_str(), r.harness.as_str(), r.model.as_str())).collect();
+        assert_eq!(got, [("orchestrator", "claude", "claude-opus-5-5"), ("implementer", "claude", ""), ("reviewer", "codex", "gpt-6.2-sol")]);
+        assert_eq!((cfg.advisor, cfg.compact_at.as_str()), (false, "200000"));
+        assert!(parse_config("[roles").is_err());
+        assert_eq!(parse_config("").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn a_change_is_written_and_the_rest_of_the_file_stays() {
+        let mut cfg = parse_config(FILE).unwrap();
+        assert_eq!(apply_config(FILE, &cfg).unwrap(), FILE);
+        cfg.roles[1].harness = "opencode".into();
+        cfg.roles[1].model = "opencode/deepseek-v4.1-flash".into();
+        cfg.roles[2].harness = "claude".into();
+        cfg.roles[2].model.clear();
+        cfg.advisor = true;
+        cfg.compact_at = "off".into();
+        let out = apply_config(FILE, &cfg).unwrap();
+        assert!(out.contains("# who runs what") && out.contains("# the lead"), "{out}");
+        assert!(out.contains("[roles.implementer]\nharness = \"opencode\"\nmodel = \"opencode/deepseek-v4.1-flash\""), "{out}");
+        assert!(out.contains("[roles.reviewer]\nharness = \"claude\"\n\n"), "{out}");
+        assert!(out.contains("advisor = true\ncompact_at = \"off\""), "{out}");
+        assert_eq!(parse_config(&out).unwrap(), cfg);
+        let odd = "[roles.reviewer]\nharness=\"codex\"   # trying it\nmodel = \"gpt-6.2-sol\"\n[harness.claude]\ncompact_at = 200000  # tokens\n";
+        let mut cfg = parse_config(odd).unwrap();
+        assert_eq!(apply_config(odd, &cfg).unwrap(), odd);
+        cfg.roles[2].model = "other".into();
+        let out = apply_config(odd, &cfg).unwrap();
+        assert!(out.contains("harness=\"codex\"   # trying it") && out.contains("compact_at = 200000  # tokens") && out.contains("model = \"other\""), "{out}");
+        let fresh = new_file(&Config::default()).unwrap();
+        assert_eq!(fresh, format!("{NEW_FILE}\n"));
+        let fresh = new_file(&Config { advisor: true, ..Config::default() }).unwrap();
+        assert!(fresh.starts_with(NEW_FILE) && fresh.contains("[harness.claude]\nadvisor = true") && !fresh.contains("[roles"), "{fresh}");
+    }
+
+    #[test]
+    fn a_bad_value_is_refused() {
+        let mut cfg = Config::default();
+        cfg.roles[0].harness = "codex".into();
+        assert!(apply_config("", &cfg).unwrap_err().contains("orchestrator"));
+        let mut cfg = Config::default();
+        cfg.roles[1].harness = "cursor".into();
+        assert!(apply_config("", &cfg).is_err());
+        for bad in ["5000", "lots", ""] {
+            let cfg = Config { compact_at: bad.into(), ..Config::default() };
+            assert!(apply_config("", &cfg).is_err(), "{bad}");
+        }
+        assert!(apply_config("roles = 3\n", &Config { roles: vec![Role { name: "reviewer".into(), harness: "codex".into(), model: String::new() }], ..Config::default() }).is_err());
     }
 }
