@@ -22,6 +22,8 @@ pub struct App {
     pub log_up: usize,
     pub help: bool,
     pub message: String,
+    pub draft: Option<data::Config>,
+    pub input: Option<String>,
     pub pr_state: HashMap<String, HashMap<String, String>>,
     asked: HashMap<String, Vec<String>>,
     pub asking: HashMap<String, usize>,
@@ -36,7 +38,7 @@ pub fn settled(known: Option<&HashMap<String, String>>, t: &data::Ticket) -> boo
 impl App {
     pub fn new(projects: Vec<Project>) -> App {
         let (tx, rx) = channel();
-        App { projects, project: 0, view: 0, row: 0, log_up: 0, help: false, message: String::new(), pr_state: HashMap::new(), asked: HashMap::new(), asking: HashMap::new(), tx, rx }
+        App { projects, project: 0, view: 0, row: 0, log_up: 0, help: false, message: String::new(), draft: None, input: None, pr_state: HashMap::new(), asked: HashMap::new(), asking: HashMap::new(), tx, rx }
     }
 
     pub fn current(&self) -> Option<&Project> {
@@ -52,6 +54,91 @@ impl App {
     pub fn in_flight(&self) -> Vec<&data::Ticket> {
         let Some(p) = self.current() else { return Vec::new() };
         p.tickets.iter().filter(|t| t.phase != data::Phase::Merged && !t.needs_owner() && p.in_handles.contains(&t.id)).collect()
+    }
+
+    pub fn config(&self) -> Option<data::Config> {
+        self.draft.clone().or_else(|| self.current().and_then(|p| p.config.clone()))
+    }
+
+    pub fn unsaved(&self) -> bool {
+        self.draft.is_some() && self.draft != self.current().and_then(|p| p.config.clone())
+    }
+
+    fn on_input(&mut self, key: KeyEvent) {
+        let Some(text) = self.input.as_mut() else { return };
+        match key.code {
+            KeyCode::Esc => self.input = None,
+            KeyCode::Backspace => {
+                text.pop();
+            }
+            KeyCode::Char(c) => text.push(c),
+            KeyCode::Enter => {
+                let typed = self.input.take().unwrap_or_default().trim().to_string();
+                let Some(mut cfg) = self.config() else { return };
+                if let Some(role) = cfg.roles.get_mut(self.row) {
+                    role.model = typed;
+                } else if data::compact_ok(&typed) {
+                    cfg.compact_at = typed;
+                } else {
+                    self.message = format!("not taken: a token count of 100000 or more, or off, not {typed}");
+                    return;
+                }
+                self.draft = Some(cfg);
+            }
+            _ => {}
+        }
+    }
+
+    fn on_config_key(&mut self, key: KeyEvent) -> bool {
+        if !matches!(key.code, KeyCode::Enter | KeyCode::Char(' ' | 'e' | 's' | 'u')) {
+            return false;
+        }
+        let Some(mut cfg) = self.config().filter(|_| self.current().is_some_and(|p| p.editable)) else {
+            self.message = "nothing to change here: this repo's loop does not read an agents.toml".into();
+            return true;
+        };
+        let roles = cfg.roles.len();
+        match key.code {
+            KeyCode::Char('u') => {
+                self.draft = None;
+                self.message = "changes dropped".into();
+            }
+            KeyCode::Char('s') => match self.current().map(|p| p.save_config(&cfg)) {
+                Some(Ok(path)) => {
+                    self.draft = None;
+                    if let Some(p) = self.projects.get_mut(self.project) {
+                        p.refresh();
+                    }
+                    self.message = format!("saved {}: agents started from now on use it; not committed", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+                }
+                Some(Err(e)) => self.message = format!("not saved: {e}"),
+                None => {}
+            },
+            KeyCode::Char('e') if self.row < roles => self.input = Some(cfg.roles[self.row].model.clone()),
+            KeyCode::Char('e') if self.row == roles + 1 => self.input = Some(cfg.compact_at.clone()),
+            KeyCode::Enter | KeyCode::Char(' ') if self.row < roles => {
+                let role = &mut cfg.roles[self.row];
+                if role.name == "orchestrator" {
+                    self.message = "the orchestrator runs on claude only".into();
+                } else {
+                    let at = data::HARNESSES.iter().position(|h| *h == role.harness).unwrap_or(0);
+                    role.harness = data::HARNESSES[(at + 1) % data::HARNESSES.len()].to_string();
+                    role.model.clear();
+                    self.draft = Some(cfg);
+                    self.message = "the model was cleared: each harness has its own model names, e sets one".into();
+                }
+            }
+            KeyCode::Enter | KeyCode::Char(' ') if self.row == roles => {
+                cfg.advisor = !cfg.advisor;
+                self.draft = Some(cfg);
+            }
+            KeyCode::Enter | KeyCode::Char(' ') => {
+                cfg.compact_at = if cfg.compact_at == "off" { "200000".into() } else { "off".into() };
+                self.draft = Some(cfg);
+            }
+            _ => {}
+        }
+        true
     }
 
     fn refresh(&mut self) {
@@ -92,6 +179,7 @@ impl App {
         match self.view {
             0 => self.waiting().len() + self.in_flight().len(),
             1 => self.current().map_or(0, |p| p.tickets.len()),
+            3 => self.config().map_or(0, |c| c.roles.len() + 2),
             _ => 0,
         }
     }
@@ -102,6 +190,18 @@ impl App {
             return true;
         }
         self.message.clear();
+        if self.input.is_some() {
+            self.on_input(key);
+            return true;
+        }
+        if self.view == 3 && self.on_config_key(key) {
+            return true;
+        }
+        if self.unsaved() && matches!(key.code, KeyCode::Char('q' | 'p') | KeyCode::Tab) {
+            self.view = 3;
+            self.message = "the config has changes that are not saved: s saves them, u drops them".into();
+            return true;
+        }
         match key.code {
             KeyCode::Char('q') => return false,
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return false,
@@ -172,7 +272,7 @@ fn main() {
             }
             "-h" | "--help" => {
                 println!(
-                    "foreman [--status] [--state-root DIR] [--projects DIR]\n\n--status prints the overview as text and exits. Give it after the other two.\n\nA read-only view over the ticket loop. It lists every <name>-loop folder under\n--state-root (default $TMPDIR) that holds a loop.log, and pairs it with the repo\n--projects/<name> (default ~/Projects). Press ? inside for the keys."
+                    "foreman [--status] [--state-root DIR] [--projects DIR]\n\n--status prints the overview as text and exits. Give it after the other two.\n\nA view over the ticket loop. It writes one file, and only when you save in the\nConfig view: a repo's agents.toml. It lists every <name>-loop folder under\n--state-root (default $TMPDIR) that holds a loop.log, and pairs it with the repo\n--projects/<name> (default ~/Projects). Press ? inside for the keys."
                 );
                 return;
             }
@@ -247,8 +347,8 @@ mod tests {
 02:40:00 MERGED TK-139 pr 369";
         let lines: Vec<String> = log.lines().map(str::to_string).collect();
         let (tickets, done) = data::parse_log(&lines);
-        let (roles, limits) = data::parse_roles("[roles.reviewer]\nharness = \"codex\"\nmodel = \"gpt-6.2-sol\"\n").unwrap();
-        let p = Project { name: "demo".into(), log: lines, tickets, done, in_handles: vec!["TK-140".into()], roles, claude_limits: limits, ..Default::default() };
+        let config = data::parse_config("[roles.reviewer]\nharness = \"codex\"\nmodel = \"gpt-6.2-sol\"\n").ok();
+        let p = Project { name: "demo".into(), log: lines, tickets, done, in_handles: vec!["TK-140".into()], config, ..Default::default() };
         App::new(vec![p])
     }
 
@@ -289,6 +389,72 @@ mod tests {
         assert!(screen(&mut app).contains("Keys"));
         app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
         assert!(!app.on_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE)));
+    }
+
+    fn press(app: &mut App, keys: &str) {
+        for c in keys.chars() {
+            let code = match c {
+                '\n' => KeyCode::Enter,
+                '<' => KeyCode::Backspace,
+                c => KeyCode::Char(c),
+            };
+            assert!(app.on_key(KeyEvent::new(code, KeyModifiers::NONE)));
+        }
+    }
+
+    fn repo(tag: &str, loader: bool) -> (std::path::PathBuf, App) {
+        let dir = std::env::temp_dir().join(format!("foreman-test-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let skill = dir.join(data::SKILL);
+        std::fs::create_dir_all(&skill).unwrap();
+        if loader {
+            std::fs::write(skill.join("agents.py"), "").unwrap();
+        }
+        std::fs::write(skill.join("agents.toml"), "# mine\n[roles.reviewer]\nharness = \"claude\"\nmodel = \"claude-opus-5-5\"\n").unwrap();
+        let mut p = Project { name: "demo".into(), repo: Some(dir.clone()), ..Default::default() };
+        p.refresh();
+        (dir, App::new(vec![p]))
+    }
+
+    #[test]
+    fn the_config_view_changes_a_role_and_saves_it() {
+        let (dir, mut app) = repo("save", true);
+        let file = dir.join(data::SKILL).join("agents.toml");
+        press(&mut app, "4 ");
+        assert!(app.message.contains("orchestrator") && !app.unsaved());
+        press(&mut app, "jj  ");
+        assert!(app.unsaved());
+        let s = screen(&mut app);
+        assert!(s.contains("opencode") && s.contains("not saved"), "{s}");
+        press(&mut app, "eqx<\n");
+        assert_eq!(app.config().unwrap().roles[2].model, "q");
+        press(&mut app, "q");
+        assert!(app.message.contains("not saved"));
+        press(&mut app, "jjeoff\n");
+        assert_eq!(app.config().unwrap().compact_at, "200000");
+        assert!(app.message.contains("not taken"));
+        press(&mut app, "e<<<<<<120000\nk s");
+        assert!(app.message.starts_with("saved"), "{}", app.message);
+        assert!(!app.unsaved());
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with("# mine\n[roles.reviewer]\nharness = \"opencode\"\nmodel = \"q\"\n"), "{text}");
+        assert!(text.contains("advisor = true\ncompact_at = 120000"), "{text}");
+        press(&mut app, "kk u");
+        assert!(!app.unsaved());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_repo_whose_loop_reads_no_config_is_not_written() {
+        let (dir, mut app) = repo("ro", false);
+        let file = dir.join(data::SKILL).join("agents.toml");
+        let before = std::fs::read_to_string(&file).unwrap();
+        press(&mut app, "4jj s");
+        assert!(app.message.contains("nothing to change"), "{}", app.message);
+        assert!(!app.unsaved());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        assert!(screen(&mut app).contains("no agents.py"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
