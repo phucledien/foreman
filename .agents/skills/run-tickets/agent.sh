@@ -47,6 +47,8 @@
 # for codex and opencode, on the start and on the resume, so give codex only what
 # "codex exec resume" also takes (-c key=value, not -s). RUN_TICKETS_CLAUDE,
 # RUN_TICKETS_CODEX and RUN_TICKETS_OPENCODE name the binaries (the test uses them).
+# BOARD_OWNER, BOARD_OWNER_KIND and BOARD_NUMBER, when set, go to a Claude agent in a
+# tab or a pane too, which does not inherit this script's environment.
 # Two limits keep a Claude agent's token use down. Its advisor is off, because each
 # advisor call sends the whole session again at the full input price and the reviewer
 # is the second opinion here. Its context is summarized once it passes 200000 tokens
@@ -75,6 +77,10 @@ settings() { # settings <role> [<prompt-name>]: sets harness, model and claude_l
     claude_limits=""
     [ "$advisor" = 1 ] || claude_limits="CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1"
     [ "$compact_at" = off ] || claude_limits="$claude_limits CLAUDE_CODE_AUTO_COMPACT_WINDOW=$compact_at"
+    local name
+    for name in BOARD_OWNER BOARD_OWNER_KIND BOARD_NUMBER; do
+        [ -z "${!name:-}" ] || claude_limits="$claude_limits $name=${!name}"
+    done
 }
 
 tool="${RUN_TICKETS_TOOL:-}"
