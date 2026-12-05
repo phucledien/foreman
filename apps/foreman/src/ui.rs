@@ -232,7 +232,17 @@ fn draw_config(f: &mut Frame, app: &App, area: Rect) {
             lines.push(Line::styled(" type the value · enter takes it · esc leaves it", s().fg(MUTED)));
         } else if p.editable {
             lines.push(Line::styled(" space next harness, or on and off · e type a model or a size · s save · u drop changes", s().fg(MUTED)));
-            lines.push(Line::styled(" A save writes agents.toml in the repo's main checkout. It is not committed, and running agents keep what they started with.", s().fg(DIM)));
+            lines.push(Line::raw(""));
+            if let Some(own) = p.own_config() {
+                if p.config_mine {
+                    lines.push(Line::styled(format!(" On screen: your own file, {}", crate::data::for_eyes(&own)), s().fg(DIM)));
+                    lines.push(Line::styled(" The loop reads it only when the orchestrator is started in a shell that has:", s().fg(DIM)));
+                    lines.push(Line::styled(format!("   export RUN_TICKETS_CONFIG={}", crate::data::for_shell(&own)), s().fg(TEXT)));
+                    lines.push(Line::styled(" It is a copy: later changes to the repo's agents.toml do not reach it. Delete it to go back to the repo's file.", s().fg(DIM)));
+                } else {
+                    lines.push(Line::styled(format!(" On screen: the repo's agents.toml. A save leaves the repo alone and writes your own copy to {}", crate::data::for_eyes(&own)), s().fg(DIM)));
+                }
+            }
         }
     }
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), body);
@@ -257,6 +267,6 @@ fn draw_help(f: &mut Frame) {
         lines.push(Line::from(vec![Span::styled(format!("  {k:<14}"), s().fg(FOCUS).add_modifier(Modifier::BOLD)), Span::styled(what, s().fg(TEXT))]));
     }
     lines.push(Line::raw(""));
-    lines.push(Line::styled("  It writes one file: agents.toml, when you save.", s().fg(DIM)));
+    lines.push(Line::styled("  It writes one file: your own agents.toml, on save.", s().fg(DIM)));
     f.render_widget(Paragraph::new(lines).block(Block::bordered().border_type(BorderType::Rounded).border_style(s().fg(BORDER)).title(" Keys ").style(s().bg(PANEL))), area);
 }

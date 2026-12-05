@@ -109,7 +109,7 @@ impl App {
                     if let Some(p) = self.projects.get_mut(self.project) {
                         p.refresh();
                     }
-                    self.message = format!("saved {}: agents started from now on use it; not committed", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+                    self.message = format!("saved your copy for {}; the repo is untouched", path.parent().and_then(|d| d.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
                 }
                 Some(Err(e)) => self.message = format!("not saved: {e}"),
                 None => {}
@@ -261,18 +261,20 @@ impl App {
 fn main() {
     let mut state_root = PathBuf::from(std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".into()));
     let mut projects = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Projects");
+    let mut config_root = data::default_config_root();
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--state-root" => state_root = args.next().map(PathBuf::from).unwrap_or(state_root),
             "--projects" => projects = args.next().map(PathBuf::from).unwrap_or(projects),
+            "--config-root" => config_root = args.next().map(PathBuf::from).unwrap_or(config_root),
             "--status" => {
-                print_status(&data::discover(&state_root, &projects));
+                print_status(&data::discover(&state_root, &projects, &config_root));
                 return;
             }
             "-h" | "--help" => {
                 println!(
-                    "foreman [--status] [--state-root DIR] [--projects DIR]\n\n--status prints the overview as text and exits. Give it after the other two.\n\nA view over the ticket loop. It writes one file, and only when you save in the\nConfig view: a repo's agents.toml. It lists every <name>-loop folder under\n--state-root (default $TMPDIR) that holds a loop.log, and pairs it with the repo\n--projects/<name> (default ~/Projects). Press ? inside for the keys."
+                    "foreman [--status] [--state-root DIR] [--projects DIR] [--config-root DIR]\n\n--status prints the overview as text and exits. Give it after the others.\n\nA view over the ticket loop. It lists every <name>-loop folder under --state-root\n(default $TMPDIR) that holds a loop.log, and pairs it with the repo\n--projects/<name> (default ~/Projects). It writes one file, and only when you save\nin the Config view: --config-root/<name>/agents.toml (default\n~/.config/foreman), your own copy of the repo's agents.toml. No repo is written.\nThe loop reads that copy when RUN_TICKETS_CONFIG names it. Press ? inside for the\nkeys."
                 );
                 return;
             }
@@ -282,7 +284,7 @@ fn main() {
             }
         }
     }
-    let mut app = App::new(data::discover(&state_root, &projects));
+    let mut app = App::new(data::discover(&state_root, &projects, &config_root));
     app.ask_github(true);
     let mut terminal = ratatui::init();
     let result = run(&mut terminal, &mut app);
@@ -411,7 +413,7 @@ mod tests {
             std::fs::write(skill.join("agents.py"), "").unwrap();
         }
         std::fs::write(skill.join("agents.toml"), "# mine\n[roles.reviewer]\nharness = \"claude\"\nmodel = \"claude-opus-5-5\"\n").unwrap();
-        let mut p = Project { name: "demo".into(), repo: Some(dir.clone()), ..Default::default() };
+        let mut p = Project { name: "demo".into(), repo: Some(dir.clone()), config_root: dir.join("mine"), ..Default::default() };
         p.refresh();
         (dir, App::new(vec![p]))
     }
@@ -419,8 +421,11 @@ mod tests {
     #[test]
     fn the_config_view_changes_a_role_and_saves_it() {
         let (dir, mut app) = repo("save", true);
-        let file = dir.join(data::SKILL).join("agents.toml");
+        let in_repo = dir.join(data::SKILL).join("agents.toml");
+        let before = std::fs::read_to_string(&in_repo).unwrap();
+        let file = dir.join("mine").join("demo").join("agents.toml");
         press(&mut app, "4 ");
+        assert!(screen(&mut app).contains("the repo's agents.toml"));
         assert!(app.message.contains("orchestrator") && !app.unsaved());
         press(&mut app, "jj  ");
         assert!(app.unsaved());
@@ -439,6 +444,15 @@ mod tests {
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.starts_with("# mine\n[roles.reviewer]\nharness = \"opencode\"\nmodel = \"q\"\n"), "{text}");
         assert!(text.contains("advisor = true\ncompact_at = 120000"), "{text}");
+        assert_eq!(std::fs::read_to_string(&in_repo).unwrap(), before);
+        assert_eq!(app.config().unwrap().roles[2].harness, "opencode");
+        let s = screen(&mut app);
+        assert!(s.contains("your own file") && s.contains("RUN_TICKETS_CONFIG="), "{s}");
+        press(&mut app, "k s");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.starts_with("# mine\n[roles.reviewer]\nharness = \"claude\"\n"), "{text}");
+        assert!(text.contains("advisor = true\ncompact_at = 120000"), "{text}");
+        assert_eq!(std::fs::read_to_string(&in_repo).unwrap(), before);
         press(&mut app, "kk u");
         assert!(!app.unsaved());
         let _ = std::fs::remove_dir_all(&dir);
@@ -453,6 +467,7 @@ mod tests {
         assert!(app.message.contains("nothing to change"), "{}", app.message);
         assert!(!app.unsaved());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+        assert!(!dir.join("mine").exists());
         assert!(screen(&mut app).contains("no agents.py"));
         let _ = std::fs::remove_dir_all(&dir);
     }

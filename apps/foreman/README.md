@@ -1,6 +1,6 @@
 # foreman
 
-A terminal app that shows what the ticket loop is doing on every project on this machine, and what waits on you. It reads the files the driver already writes and needs no service. It writes one file, and only when you save in the Config view: a repo's `agents.toml`.
+A terminal app that shows what the ticket loop is doing on every project on this machine, and what waits on you. It reads the files the driver already writes and needs no service. It writes one file, and only when you save in the Config view: your own copy of a repo's `agents.toml`, kept outside the repo.
 
 It is a first cut. Starting the loop and sending a message to an agent are not built.
 
@@ -15,7 +15,7 @@ cargo run --release -- --status  # the same overview as text, for a script or an
 cargo test
 ```
 
-It lists every `<name>-loop` folder under `$TMPDIR` that holds a `loop.log`, and pairs it with the repo `~/Projects/<name>`. `--state-root` and `--projects` change the two folders. A copy of the kit that kept the placeholder names writes to `ticket-loop`, which shows up as the project `ticket`.
+It lists every `<name>-loop` folder under `$TMPDIR` that holds a `loop.log`, and pairs it with the repo `~/Projects/<name>`. `--state-root` and `--projects` change the two folders, and `--config-root` the folder your saved configs go to. A copy of the kit that kept the placeholder names writes to `ticket-loop`, which shows up as the project `ticket`.
 
 ## Views
 
@@ -24,7 +24,7 @@ It lists every `<name>-loop` folder under `$TMPDIR` that holds a `loop.log`, and
 | `1` | Overview | "Needs you" first (an owner merge, an escalation, a stall), then the tickets the driver holds now, the driver's pid or its absence, and the tail of the log |
 | `2` | Tickets | Every ticket in the log with its PR and state, and the selected one's own log lines |
 | `3` | Log | The whole log, the three alert lines in red |
-| `4` | Config | Which harness and model run each role, and the two limits for Claude agents, from `.claude/skills/run-tickets/agents.toml`. You can change them here |
+| `4` | Config | Which harness and model run each role, and the two limits for Claude agents, from your own copy if you saved one, else from the repo's `.claude/skills/run-tickets/agents.toml`. You can change them here |
 
 `h` and `l` change the view, `j` and `k` move, `p` or tab changes the project, `r` asks GitHub again.
 
@@ -40,11 +40,19 @@ demo: 2 need you, 0 in flight, no driver (not checked against GitHub)
 
 In the Config view, `j` and `k` pick a row. Space moves a role to the next harness (claude, codex, opencode) or flips a limit; `e` types a model name or a size; `s` saves and `u` drops the changes.
 
+- A save never writes the repo. It writes your own copy, `~/.config/foreman/<project>/agents.toml` (under `$XDG_CONFIG_HOME` when that is set). The first save starts from the repo's file, so its comments and extra roles come along.
 - A save rewrites only the values you changed. Comments, spacing and the rest of the file stay.
-- The file is written in the repo's main checkout and is not committed. Agents started after the save use it; running agents keep what they started with.
+- The loop reads your copy only when the orchestrator is started in a shell that names it. The view prints the line to use once the copy exists:
+
+  ```sh
+  export RUN_TICKETS_CONFIG="$HOME/.config/foreman/<project>/agents.toml"
+  ```
+
+  Set it after the first save, not before: the loader stops on a named file that is missing. Agents already running keep what they started with.
+- Once your copy exists, the view shows it and not the repo's file. Delete the copy to go back.
 - Changing the harness clears the model, since each harness has its own model names. No model means the harness's default.
 - The orchestrator stays on claude. A size is a token count of 100000 or more, or `off`.
-- A repo is only written when its loop can read the file, that is when `agents.py` sits beside `agent.sh`. Otherwise the view shows what it finds and changes nothing.
+- You can only save for a repo whose loop can read such a file, that is when `agents.py` sits beside `agent.sh`. Otherwise the view shows what it finds and changes nothing.
 - With unsaved changes, `q` and the project switch wait until you save or drop them.
 
 ## What "needs you" means
@@ -54,7 +62,8 @@ The log said so (`OWNER MERGE`, `NEED HUMAN` or `STALL`) and GitHub says the PR 
 ## Limits
 
 - The kit has no `agents.toml` and no `agents.py` yet, so on a stock copy the Config view has nothing to set.
-- A saved file is an uncommitted change in the main checkout. The driver pulls `main` there after each merge; the pull keeps your change, and it fails if a merged PR also changed `agents.toml`, until you commit or drop yours.
+- The app cannot see the loop's environment, so it cannot tell whether a running loop reads your copy. Setting `RUN_TICKETS_CONFIG` is by hand until the app starts the loop itself.
+- Your copy is whole, not a set of overrides: a later change to the repo's `agents.toml` does not reach it. It is also per machine.
 - Not yet run against a live loop: no agent has been started from a file this app saved.
 - Model names are free text: the app does not ask a harness which models it has.
 - Permission flags and the per-run environment overrides are not shown.

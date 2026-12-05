@@ -122,6 +122,8 @@ pub struct Project {
     pub config: Option<Config>,
     pub editable: bool,
     pub config_note: String,
+    pub config_root: PathBuf,
+    pub config_mine: bool,
     pub driver_pid: Option<u32>,
     pub done: bool,
 }
@@ -334,11 +336,11 @@ fn driver_for(repo: &Path) -> Option<u32> {
 }
 
 impl Project {
-    pub fn load(state_dir: &Path, projects: &Path) -> Project {
+    pub fn load(state_dir: &Path, projects: &Path, config_root: &Path) -> Project {
         let dir_name = state_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let name = dir_name.trim_end_matches("-loop").to_string();
         let repo = Some(projects.join(&name)).filter(|p| p.join(".git").exists());
-        let mut p = Project { name, state_dir: state_dir.to_path_buf(), slug: repo.as_deref().and_then(slug_of), repo, ..Default::default() };
+        let mut p = Project { name, state_dir: state_dir.to_path_buf(), slug: repo.as_deref().and_then(slug_of), repo, config_root: config_root.to_path_buf(), ..Default::default() };
         p.refresh();
         p
     }
@@ -356,15 +358,19 @@ impl Project {
             .unwrap_or_default();
         self.config = None;
         self.editable = false;
+        self.config_mine = false;
+        let own = self.own_config();
         self.config_note = match &self.repo {
             None => "no repo found for this state folder, so its config is not shown".into(),
             Some(repo) => {
                 let skill = repo.join(SKILL);
                 self.editable = skill.join("agents.py").exists();
-                match fs::read_to_string(skill.join("agents.toml")) {
+                self.config_mine = own.as_ref().is_some_and(|o| o.exists());
+                let path = own.filter(|_| self.config_mine).unwrap_or_else(|| skill.join("agents.toml"));
+                match fs::read_to_string(&path) {
                     Err(_) if self.editable => {
                         self.config = Some(Config::default());
-                        "no agents.toml yet: these are the loop's defaults, and s writes the file".into()
+                        "no agents.toml yet: these are the loop's defaults, and s writes your own file".into()
                     }
                     Err(_) => "this repo's loop does not read an agents.toml (no agents.py beside agent.sh), so there is nothing to set here".into(),
                     Ok(text) => match parse_config(&text) {
@@ -374,7 +380,7 @@ impl Project {
                         }
                         Err(e) => {
                             self.editable = false;
-                            format!("agents.toml does not parse, fix it by hand: {e}")
+                            format!("{} does not parse, fix it by hand: {e}", path.display())
                         }
                     },
                 }
@@ -398,25 +404,57 @@ impl Project {
     }
 }
 
-pub fn discover(state_root: &Path, projects: &Path) -> Vec<Project> {
+pub fn discover(state_root: &Path, projects: &Path, config_root: &Path) -> Vec<Project> {
     let mut dirs: Vec<PathBuf> = fs::read_dir(state_root)
         .map(|rd| rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().ends_with("-loop")) && p.join("loop.log").exists()).collect())
         .unwrap_or_default();
     dirs.sort();
-    dirs.iter().map(|d| Project::load(d, projects)).collect()
+    dirs.iter().map(|d| Project::load(d, projects, config_root)).collect()
+}
+
+pub fn default_config_root() -> PathBuf {
+    let base = std::env::var("XDG_CONFIG_HOME").ok().filter(|v| !v.is_empty()).map(PathBuf::from);
+    base.unwrap_or_else(|| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config")).join("foreman")
+}
+
+pub fn for_eyes(path: &Path) -> String {
+    let text = path.to_string_lossy().to_string();
+    match std::env::var("HOME").ok().filter(|h| !h.is_empty()).and_then(|h| text.strip_prefix(&h).map(str::to_string)) {
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ => text,
+    }
+}
+
+pub fn for_shell(path: &Path) -> String {
+    let text = path.to_string_lossy().to_string();
+    match std::env::var("HOME").ok().filter(|h| !h.is_empty()).and_then(|h| text.strip_prefix(&h).map(str::to_string)) {
+        Some(rest) if rest.starts_with('/') => format!("\"$HOME{rest}\""),
+        _ => format!("\"{text}\""),
+    }
 }
 
 impl Project {
+    pub fn own_config(&self) -> Option<PathBuf> {
+        if self.config_root.as_os_str().is_empty() || self.name.is_empty() {
+            return None;
+        }
+        Some(self.config_root.join(&self.name).join("agents.toml"))
+    }
+
     pub fn save_config(&self, cfg: &Config) -> Result<PathBuf, String> {
         let repo = self.repo.as_ref().ok_or("no repo found for this project")?;
         if !self.editable {
             return Err("this repo's loop does not read an agents.toml".into());
         }
-        let path = repo.join(SKILL).join("agents.toml");
-        let new = match fs::read_to_string(&path) {
+        let path = self.own_config().ok_or("no folder to keep your config in")?;
+        let seed = fs::read_to_string(&path).or_else(|_| fs::read_to_string(repo.join(SKILL).join("agents.toml")));
+        let new = match seed {
             Ok(old) => apply_config(&old, cfg)?,
             Err(_) => new_file(cfg)?,
         };
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
+        }
         let tmp = path.with_extension("toml.tmp");
         fs::write(&tmp, new).and_then(|_| fs::rename(&tmp, &path)).map_err(|e| format!("could not write {}: {e}", path.display()))?;
         Ok(path)
