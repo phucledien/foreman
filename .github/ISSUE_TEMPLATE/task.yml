@@ -38,6 +38,14 @@ body:
       label: Scope
       description: Paths in, paths out, links to design files.
   - type: textarea
+    id: touches
+    attributes:
+      label: Touches
+      description: Optional. The paths this ticket changes, one per line; a folder ends in "/". The loop does not run two tickets that touch the same path at once.
+      placeholder: |
+        apps/web/login/
+        packages/auth/session.ts
+  - type: textarea
     id: notes
     attributes:
       label: Notes

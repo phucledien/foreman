@@ -4,7 +4,7 @@ Ticket status lives in one place: the GitHub Project board of this repo. Specs, 
 
 ## Items
 
-- **Ticket**: one GitHub issue from the Task template, one unit of work for one agent run. Its title starts with its plan id, for example `TK-12 Sidebar and empty state`.
+- **Ticket**: one GitHub issue from the Task template, one unit of work for one agent run. Its title starts with its plan id, for example `TK-12 Sidebar and empty state`. Under `Touches` it can list the paths it changes; the loop does not run two tickets that list the same path at once.
 - **Spec issue**: one GitHub issue from the Spec template per spec, `type:spec`. It closes when the spec merges with `Status: approved`.
 
 ## Board fields

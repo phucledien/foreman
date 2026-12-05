@@ -22,6 +22,15 @@ merged or closed. A read that fails closes nothing. A merged ticket whose follow
 could not be made ("kept <id> tabs") waits for its issue to close. A ticket in review whose
 PR was merged or closed by hand is closed the same way ("ENDED <id>") and frees its slot.
 
+When such a ticket ended in a merge and its agents are closed, the driver also removes
+its worktree (never with --force: a worktree with changes is kept and logged) and deletes
+its local branch when that branch is at the merged head.
+
+A ticket may list the paths it changes under a "Touches" heading in its issue. A Ready
+ticket whose paths overlap those of a ticket that is still open (in flight, or waiting
+for the owner) is not started; the log says "WAIT <id>" once and the next pass looks
+again. A ticket with no Touches list starts as before.
+
 Working files live in RUN_TICKETS_STATE_DIR (default ${TMPDIR}/ticket-loop):
 loop-handles.json (the agent handles and merge marks per branch; a restart reads it and
 carries on), loop.log, state-pr.json and state-issue.json.
@@ -174,8 +183,7 @@ def ready_tickets():
     return sorted(res)
 
 
-def branch_for(issue, title):
-    info = rest("%s/issues/%s" % (REPO, issue)) or {}
+def branch_for(info, issue, title):
     labels = [l.get("name") for l in info.get("labels") or []]
     typ = "feat"
     for k, v in (("type:fix", "fix"), ("type:chore", "chore"), ("type:docs", "docs"), ("type:spike", "docs"), ("type:feat", "feat")):
@@ -220,8 +228,8 @@ def state(branch, issue):
     return lines[0], (lines[1][3:] if len(lines) > 1 else "")
 
 
-def start(issue, tid, title, slot, h):
-    branch = branch_for(issue, title)
+def start(issue, tid, title, slot, h, info, touches):
+    branch = branch_for(info, issue, title)
     slug = branch.split("/", 1)[1]
     sh(["git", "fetch", "-q", "origin", "main"])
     r = sh(["git", "worktree", "add", "-q", ".claude/worktrees/" + slug, "-b", branch, "origin/main"])
@@ -236,7 +244,7 @@ def start(issue, tid, title, slot, h):
     if ":" not in handle:
         log("start failed for %s: %s %s" % (tid, r.stdout.strip(), r.stderr.strip()))
         return False
-    h[branch] = {"tid": tid, "issue": issue, "impl": handle, "review": "", "acted": "", "merge_tries": 0, "slot": slot}
+    h[branch] = {"tid": tid, "issue": issue, "impl": handle, "review": "", "acted": "", "merge_tries": 0, "slot": slot, "touches": touches}
     save(h)
     log("started %s #%d on %s (%s)" % (tid, issue, branch, handle))
     return True
@@ -270,17 +278,67 @@ def close_tabs(branch, t, h):
 
 def ended(branch, t):
     issue = rest("%s/issues/%s" % (REPO, t["issue"]))
-    if issue and issue.get("state") == "closed":
-        return True
-    if t.get("wait_issue"):
-        return False
+    closed = bool(issue) and issue.get("state") == "closed"
+    if not closed and t.get("wait_issue"):
+        return ""
     prs = rest("%s/pulls?state=all&head={owner}:%s" % (REPO, branch))
-    return bool(prs) and all(p.get("state") == "closed" for p in prs)
+    settled = bool(prs) and all(p.get("state") == "closed" for p in prs)
+    if not closed and not settled:
+        return ""
+    heads = [(p.get("head") or {}).get("sha") or "" for p in prs or [] if p.get("merged_at")]
+    return "merged:" + heads[0] if settled and heads else "closed"
+
+
+def tidy(branch, tid, verdict):
+    if not verdict.startswith("merged:"):
+        return
+    path = ".claude/worktrees/" + branch.split("/", 1)[-1]
+    if os.path.isdir(os.path.join(ROOT, path)):
+        r = sh(["git", "worktree", "remove", path])
+        if r.returncode != 0:
+            log("kept %s worktree %s: %s" % (tid, path, (r.stderr.strip() or "git worktree remove refused it")[:200]))
+            return
+    local = sh(["git", "rev-parse", "--verify", "--quiet", "refs/heads/" + branch]).stdout.strip()
+    if not local:
+        log("removed %s worktree" % tid)
+    elif local == verdict[7:]:
+        sh(["git", "branch", "-D", branch])
+        log("removed %s worktree and branch %s" % (tid, branch))
+    else:
+        log("removed %s worktree; kept branch %s, which is not at the merged head" % (tid, branch))
 
 
 def sweep(h):
-    for branch in [b for b, t in h.items() if t.get("merged") or (t.get("owner") and not KEEP_TABS and ended(b, t))]:
-        close_tabs(branch, h[branch], h)
+    for branch, t in list(h.items()):
+        verdict = t.get("ended") or ""
+        if not t.get("merged"):
+            if not t.get("owner") or KEEP_TABS:
+                continue
+            verdict = ended(branch, t)
+            if not verdict:
+                continue
+        close_tabs(branch, t, h)
+        if branch not in h:
+            tidy(branch, t["tid"], verdict)
+
+
+def touches_of(body):
+    m = re.search(r"^#{2,3}[ \t]*Touches[ \t]*\r?\n(.*?)(?=^#{2,3}[ \t]|\Z)", body or "", re.M | re.S)
+    out = []
+    for raw in re.split(r"[\s,]+", m.group(1) if m else ""):
+        p = raw.strip("`").rstrip("*")
+        while p.startswith("./"):
+            p = p[2:]
+        if re.match(r"^[A-Za-z0-9_.@-][A-Za-z0-9_.@/-]*$", p) and ("/" in p or "." in p) and p not in out:
+            out.append(p)
+    return out
+
+
+def overlap(a, b):
+    x = [s for s in a.split("/") if s]
+    y = [s for s in b.split("/") if s]
+    n = min(len(x), len(y))
+    return x[:n] == y[:n]
 
 
 def add_to_board(issue_id):
@@ -409,11 +467,15 @@ def step(branch, t, h, run):
         t["owner"] = now()
         save(h)
         return
-    if st == "wait-impl" and not pr and t.get("acted", "").startswith(("review", "respond")) and ended(branch, t):
+    verdict = ended(branch, t) if st == "wait-impl" and not pr and t.get("acted", "").startswith(("review", "respond")) else ""
+    if verdict:
         log("ENDED %s: its PR was merged or closed outside the loop" % t["tid"])
         run["finished"][t["tid"]] = "ended"
         t["merged"] = now()
+        t["ended"] = verdict
         close_tabs(branch, t, h)
+        if branch not in h:
+            tidy(branch, t["tid"], verdict)
         return
     if st in ("escalate", "blocked"):
         if st == "escalate":
@@ -486,10 +548,20 @@ def one_pass(h, run):
                 break
             if tid in run["tried"] or any(t["tid"] == tid for t in active(h).values()):
                 continue
+            info = rest("%s/issues/%s" % (REPO, issue))
+            if info is None:
+                continue
+            mine = touches_of(info.get("body"))
+            clash = next(((t["tid"], p) for t in h.values() if not t.get("merged") for p in mine if any(overlap(p, q) for q in t.get("touches") or [])), None)
+            if clash:
+                if (tid, clash[0]) not in run["waits"]:
+                    run["waits"].add((tid, clash[0]))
+                    log("WAIT %s: it touches %s, and so does %s, which is still open" % (tid, clash[1], clash[0]))
+                continue
             run["tried"].add(tid)
             free = set(range(MAX_ACTIVE)) - used
             slot = min(free) if free else 0
-            if start(issue, tid, title, slot, h):
+            if start(issue, tid, title, slot, h, info, mine):
                 used.add(slot)
 
 
@@ -505,7 +577,7 @@ def main(argv):
     if argv[1:] == ["--sweep"]:
         sweep(h)
         return 0
-    run = {"finished": {}, "owner_stops": 0, "tried": set()}
+    run = {"finished": {}, "owner_stops": 0, "tried": set(), "waits": set()}
     while True:
         one_pass(h, run)
         if argv[1:] == ["--once"]:
