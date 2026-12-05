@@ -1,6 +1,7 @@
 #!/bin/bash
-# test.sh - build and test the project the way CI does. This is the starting stub:
-# replace the body of run_tests with your own build and test commands.
+# test.sh - build and test the project the way CI does. Here that is the terminal
+# app's tests and every script test. In a copy of the kit, replace the body of
+# run_tests with your own build and test commands.
 #
 #   scripts/test.sh
 #   scripts/test.sh --help
@@ -15,7 +16,7 @@ cd "$(dirname "$0")/.." || exit 2
 
 case "${1-}" in
 -h | --help)
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
     ;;
 "") ;;
@@ -26,8 +27,12 @@ case "${1-}" in
 esac
 
 run_tests() {
-    echo "test: no project tests yet (edit scripts/test.sh)"
-    return 0
+    local failed=0 t
+    cargo test --quiet --manifest-path apps/foreman/Cargo.toml || failed=1
+    for t in scripts/test-*.sh .agents/skills/run-tickets/test-*.sh; do
+        if bash "$t" >/dev/null 2>&1; then echo "ok   $t"; else echo "FAIL $t"; failed=1; fi
+    done
+    return "$failed"
 }
 
 run_tests
