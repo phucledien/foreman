@@ -40,7 +40,7 @@ demo: 2 need you, 0 in flight, no driver (not checked against GitHub)
 
 In the Config view, `j` and `k` pick a row. Space moves a role to the next harness (claude, codex, opencode) or flips a limit; `e` types a model name or a size; `s` saves and `u` drops the changes.
 
-- A save rewrites only the values you changed. Comments and the rest of the file stay.
+- A save rewrites only the values you changed. Comments, spacing and the rest of the file stay.
 - The file is written in the repo's main checkout and is not committed. Agents started after the save use it; running agents keep what they started with.
 - Changing the harness clears the model, since each harness has its own model names. No model means the harness's default.
 - The orchestrator stays on claude. A size is a token count of 100000 or more, or `off`.
@@ -54,6 +54,8 @@ The log said so (`OWNER MERGE`, `NEED HUMAN` or `STALL`) and GitHub says the PR 
 ## Limits
 
 - The kit has no `agents.toml` and no `agents.py` yet, so on a stock copy the Config view has nothing to set.
+- A saved file is an uncommitted change in the main checkout. The driver pulls `main` there after each merge; the pull keeps your change, and it fails if a merged PR also changed `agents.toml`, until you commit or drop yours.
+- Not yet run against a live loop: no agent has been started from a file this app saved.
 - Model names are free text: the app does not ask a harness which models it has.
 - Permission flags and the per-run environment overrides are not shown.
 - The log has times and no dates, so the app cannot say how long something has waited.
