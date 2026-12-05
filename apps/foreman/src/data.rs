@@ -278,29 +278,37 @@ pub fn new_file(cfg: &Config) -> Result<String, String> {
 pub fn apply_config(text: &str, cfg: &Config) -> Result<String, String> {
     cfg.check()?;
     let mut doc: DocumentMut = text.parse().map_err(|e: toml_edit::TomlError| e.message().to_string())?;
+    let was = parse_config(text)?;
     for r in &cfg.roles {
+        let old = was.roles.iter().find(|o| o.name == r.name);
         let listed = doc.get("roles").and_then(|x| x.get(&r.name)).is_some();
-        if !listed && r.harness == "claude" && r.model.is_empty() {
+        if old == Some(r) || (!listed && r.harness == "claude" && r.model.is_empty()) {
             continue;
         }
         let roles = table_in(doc.as_table_mut(), "roles", true)?;
         let entry = table_in(roles, &r.name, false)?;
-        if entry.contains_key("harness") || r.harness != "claude" {
+        if old.is_none_or(|o| o.harness != r.harness) || !entry.contains_key("harness") && r.harness != "claude" {
             entry.insert("harness", value(r.harness.as_str()));
         }
         if r.model.is_empty() {
             entry.remove("model");
-        } else {
+        } else if old.is_none_or(|o| o.model != r.model) {
             entry.insert("model", value(r.model.as_str()));
         }
     }
-    let harness = table_in(doc.as_table_mut(), "harness", true)?;
-    let claude = table_in(harness, "claude", false)?;
-    claude.insert("advisor", value(cfg.advisor));
-    match cfg.compact_at.parse::<i64>() {
-        Ok(n) => claude.insert("compact_at", value(n)),
-        Err(_) => claude.insert("compact_at", value("off")),
-    };
+    if was.advisor != cfg.advisor || was.compact_at != cfg.compact_at {
+        let harness = table_in(doc.as_table_mut(), "harness", true)?;
+        let claude = table_in(harness, "claude", false)?;
+        if was.advisor != cfg.advisor {
+            claude.insert("advisor", value(cfg.advisor));
+        }
+        if was.compact_at != cfg.compact_at {
+            match cfg.compact_at.parse::<i64>() {
+                Ok(n) => claude.insert("compact_at", value(n)),
+                Err(_) => claude.insert("compact_at", value("off")),
+            };
+        }
+    }
     Ok(doc.to_string())
 }
 
@@ -508,8 +516,16 @@ mod tests {
         assert!(out.contains("[roles.reviewer]\nharness = \"claude\"\n\n"), "{out}");
         assert!(out.contains("advisor = true\ncompact_at = \"off\""), "{out}");
         assert_eq!(parse_config(&out).unwrap(), cfg);
+        let odd = "[roles.reviewer]\nharness=\"codex\"   # trying it\nmodel = \"gpt-6.2-sol\"\n[harness.claude]\ncompact_at = 200000  # tokens\n";
+        let mut cfg = parse_config(odd).unwrap();
+        assert_eq!(apply_config(odd, &cfg).unwrap(), odd);
+        cfg.roles[2].model = "other".into();
+        let out = apply_config(odd, &cfg).unwrap();
+        assert!(out.contains("harness=\"codex\"   # trying it") && out.contains("compact_at = 200000  # tokens") && out.contains("model = \"other\""), "{out}");
         let fresh = new_file(&Config::default()).unwrap();
-        assert!(fresh.starts_with(NEW_FILE) && fresh.contains("[harness.claude]") && !fresh.contains("[roles"), "{fresh}");
+        assert_eq!(fresh, format!("{NEW_FILE}\n"));
+        let fresh = new_file(&Config { advisor: true, ..Config::default() }).unwrap();
+        assert!(fresh.starts_with(NEW_FILE) && fresh.contains("[harness.claude]\nadvisor = true") && !fresh.contains("[roles"), "{fresh}");
     }
 
     #[test]
