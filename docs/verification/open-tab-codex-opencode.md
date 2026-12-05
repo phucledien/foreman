@@ -1,0 +1,82 @@
+# Open a tab for a codex or opencode agent
+
+Machine: macOS 27.0 (arm64), bash and the script tests, plus one real codex and one real opencode run in a Rex tab.
+
+| Check | Result |
+|---|---|
+| rex: a codex or opencode agent is plain, with a labelled tab that tails its log | green |
+| rex: the reviewer splits beside the implementer across harnesses | green |
+| rex: tell resumes the session, close ends the run and closes the pane | green |
+| tmux: a codex or opencode agent gets a labelled window that tails its log | green |
+| tmux: tell resumes the session, close kills the pane | green |
+| plain: a codex or opencode agent is unchanged (background run, log file, no pane) | green |
+| one real codex agent started in a Rex tab, told one line, closed | green |
+| one real opencode agent started in a Rex tab, told one line, closed | green |
+| `scripts/test.sh` | green |
+
+## Negative control
+
+Command: bash .agents/skills/run-tickets/test-agent.sh
+Exit: 1
+Output:
+PASS  tmux close: closing it again, already gone: exit 0
+PASS  tmux close: a pane agent.sh did not start: exit 1
+PASS  tmux close: that pane is left open
+PASS  tmux close: a handle agent.sh did not start that is gone already: exit 0
+PASS  tmux close: a handle saved under another tmux server is gone: exit 0
+PASS  tmux close: the pane now under that id is left open
+FAIL  tmux: a codex reviewer is plain, in a window named for the agent that tails its log
+PASS  tmux: tell reaches the codex agent by resuming its session
+FAIL  tmux: close of a codex agent kills the pane that tailed its log
+FAIL  tmux: an opencode implementer is plain, in a window named for the agent
+PASS  tmux: tell reaches the opencode agent by continuing its session
+FAIL  tmux: close of an opencode agent kills the pane that tailed its log
+PASS  rex start: the board settings go to the pane
+PASS  rex start: no board setting, none passed
+failures: 10
+Verdict: RED, as expected
+
+Broke: an edit that makes `open_headless` in `.agents/skills/run-tickets/agent.sh` never open a view (changed: `.agents/skills/run-tickets/agent.sh`), run through `scripts/negctl.sh`. Restored with git checkout; the tree is clean and the test is green again (exit 0).
+
+## Real agents in a Rex tab
+
+A throwaway git repo under a temp directory held a copy of the skill and a smoke prompt that told the agent to change no file. `agent.sh` started each agent in the current Rex session with `--focus=false`, so no window came forward and no synthetic desktop input was posted.
+
+codex reviewer: handle `plain:cba774c3-...`, pane `rex:block:01a24743-85a8-...`. Its log showed `{"type":"thread.started","thread_id":"01a24743-8659-..."}` then `{"type":"item.completed","item":{"type":"agent_message","text":"READY"}}`. `agent.sh tell` resumed the same thread and the log then showed `"text":"DONE"`. `agent.sh close` exited 0 and `rex block inspect` then said `block target "01a24743-85a8-..." not found`.
+
+opencode implementer: handle `plain:2ae90461-...`, pane `rex:block:01a24743-c6e8-...`. Its log showed `{"type":"step_start",...,"sessionID":"ses_db8bc370..."}` and a text part `"text":"READY"`. `agent.sh tell` continued session `ses_db8bc370...` and the log then showed `"text":"DONE"`. `agent.sh close` exited 0 and `rex block inspect` then said `block target "01a24743-c6e8-..." not found`.
+
+## Green run
+
+Command: bash .agents/skills/run-tickets/test-agent.sh
+Exit: 0
+Output:
+PASS  tmux: tell reaches the codex agent by resuming its session
+PASS  tmux: close of a codex agent kills the pane that tailed its log
+PASS  tmux: an opencode implementer is plain, in a window named for the agent
+PASS  tmux: tell reaches the opencode agent by continuing its session
+PASS  tmux: close of an opencode agent kills the pane that tailed its log
+PASS  rex start: the board settings go to the pane
+PASS  rex start: no board setting, none passed
+failures: 0
+Verdict: GREEN
+
+Command: env -u BOARD_OWNER -u BOARD_OWNER_KIND -u BOARD_NUMBER bash scripts/test.sh
+Exit: 0
+Output:
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+ok   scripts/test-board.sh
+ok   scripts/test-check-doc-links.sh
+ok   scripts/test-check.sh
+ok   scripts/test-githooks.sh
+ok   scripts/test-negctl.sh
+ok   scripts/test-pr-merge.sh
+ok   scripts/test-pr-shape.sh
+ok   scripts/test-secret-scan.sh
+ok   .agents/skills/run-tickets/test-agent.sh
+ok   .agents/skills/run-tickets/test-loop.sh
+ok   .agents/skills/run-tickets/test-state.sh
+ok   .agents/skills/run-tickets/test-wait.sh
+Verdict: GREEN
+
+The `BOARD_*` variables were unset for that run because this session exports the loop's real board owner and number, and `scripts/test-board.sh` does not clear them, so its fixture cache keys do not match. With them unset, the suite is green.
