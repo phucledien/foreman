@@ -42,9 +42,9 @@ Broke: an edit that makes `open_headless` in `.agents/skills/run-tickets/agent.s
 
 A throwaway git repo under a temp directory held a copy of the skill and a smoke prompt that told the agent to change no file. `agent.sh` started each agent in the current Rex session with `--focus=false`, so no window came forward and no synthetic desktop input was posted.
 
-codex reviewer: handle `plain:cba774c3-...`, pane `rex:block:01a24743-85a8-...`. Its log showed `{"type":"thread.started","thread_id":"01a24743-8659-..."}` then `{"type":"item.completed","item":{"type":"agent_message","text":"READY"}}`. `agent.sh tell` resumed the same thread and the log then showed `"text":"DONE"`. `agent.sh close` exited 0 and `rex block inspect` then said `block target "01a24743-85a8-..." not found`.
+codex reviewer: handle `plain:94903040-fdce-4727-818d-56ade7a7d5bf`, pane `rex:block:01a24754-bc1a-740b-9a5a-86ff840609ac`. Its log showed `{"type":"thread.started","thread_id":"01a24754-bc9f-7563-84ea-b97e80a3bbe3"}` then `{"type":"item.completed","item":{"type":"agent_message","text":"READY"}}`. `agent.sh tell` resumed the same thread and the log then showed `"text":"DONE"`. `agent.sh close` exited 0 and `rex block inspect` then said `block target "01a24754-bc1a-740b-9a5a-86ff840609ac" not found`.
 
-opencode implementer: handle `plain:2ae90461-...`, pane `rex:block:01a24743-c6e8-...`. Its log showed `{"type":"step_start",...,"sessionID":"ses_db8bc370..."}` and a text part `"text":"READY"`. `agent.sh tell` continued session `ses_db8bc370...` and the log then showed `"text":"DONE"`. `agent.sh close` exited 0 and `rex block inspect` then said `block target "01a24743-c6e8-..." not found`.
+opencode implementer: handle `plain:c824fa94-e285-4a6c-99c9-4d74b6c44c5a`, pane `rex:block:01a24754-fd82-76e9-9161-8d05a03f3f03`. Its log showed `{"type":"step_start",...,"sessionID":"ses_db8ab00b2ffecOJCxZ3a1ERS9n"}` and a text part `"text":"READY"`. `agent.sh tell` continued session `ses_db8ab00b2ffecOJCxZ3a1ERS9n` and the log then showed `"text":"DONE"`. `agent.sh close` exited 0 and `rex block inspect` then said `block target "01a24754-fd82-76e9-9161-8d05a03f3f03" not found`.
 
 ## Green run
 
