@@ -229,7 +229,7 @@ I built this loop for my own projects and run it on them. It is a working kit, n
 - **Not yet proven:** running the driver as a background task of the orchestrator, with the log watch, is the newest instruction in the playbook and has not been through a long run.
 - **The tests cover the scripts**, with fakes. Starting and messaging a real agent in a real terminal is proven by use only.
 - **A codex or opencode agent is tested with fakes only.** No real session of either has been started or resumed by the loop, and the two token limits for Claude agents have not been checked on a real agent.
-- **Foreman watches and configures; it does not steer.** Starting the loop and sending a message to an agent from the app are not built.
+- **Foreman watches and configures; it does not steer.** Starting the loop, sending a message to an agent, the chat with a main session, the plan flow and releases are not built. [apps/foreman/ROADMAP.md](apps/foreman/ROADMAP.md) is the list of what has to work, with what is done.
 - The merge gate, the dash rule and the source paths (`apps/`, `packages/`) carry my own conventions. [docs/SETUP.md](docs/SETUP.md), step 5, says where to change them.
 
 ## License
