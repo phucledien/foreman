@@ -74,7 +74,7 @@ negctl restored the file with git checkout and the test went green again (exit 0
 
 A scratch repo with an `agents.toml` of 43 lines (comments, three roles on claude, the claude limits) and its `agents.py`. The release build ran in a tmux pane of 120 by 34, with `HOME` set to an empty scratch folder. Keys sent: `4`, `j`, `j`, space, space, `e`, the model name, enter, `s`.
 
-After the save the view read (the path shortened here to `~`):
+After the save the view read:
 
 ```text
  reviewer        opencode    opencode/deepseek-v4.1-flash

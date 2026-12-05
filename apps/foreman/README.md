@@ -48,7 +48,7 @@ In the Config view, `j` and `k` pick a row. Space moves a role to the next harne
   export RUN_TICKETS_CONFIG="$HOME/.config/foreman/<project>/agents.toml"
   ```
 
-  Set it after the first save, not before: the loader stops on a named file that is missing. Agents already running keep what they started with.
+  Set it after the first save, not before: the loader stops on a named file that is missing. The line names one project's file, so set it in the shell that starts that project's orchestrator and not in a shell profile, where every project's loop would read it. Agents already running keep what they started with.
 - Once your copy exists, the view shows it and not the repo's file. Delete the copy to go back.
 - Changing the harness clears the model, since each harness has its own model names. No model means the harness's default.
 - The orchestrator stays on claude. A size is a token count of 100000 or more, or `off`.
@@ -62,7 +62,7 @@ The log said so (`OWNER MERGE`, `NEED HUMAN` or `STALL`) and GitHub says the PR 
 ## Limits
 
 - The kit has no `agents.toml` and no `agents.py` yet, so on a stock copy the Config view has nothing to set.
-- The app cannot see the loop's environment, so it cannot tell whether a running loop reads your copy. Setting `RUN_TICKETS_CONFIG` is by hand until the app starts the loop itself.
+- The app does not read the loop's environment, so it does not say whether a running loop reads your copy. Setting `RUN_TICKETS_CONFIG` is by hand until the app starts the loop itself.
 - Your copy is whole, not a set of overrides: a later change to the repo's `agents.toml` does not reach it. It is also per machine.
 - Not yet run against a live loop: no agent has been started from a file this app saved.
 - Model names are free text: the app does not ask a harness which models it has.
