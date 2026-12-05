@@ -65,6 +65,7 @@ The log said so (`OWNER MERGE`, `NEED HUMAN` or `STALL`) and GitHub says the PR 
 - The app does not read the loop's environment, so it does not say whether a running loop reads your copy. Setting `RUN_TICKETS_CONFIG` is by hand until the app starts the loop itself.
 - Your copy is whole, not a set of overrides: a later change to the repo's `agents.toml` does not reach it. It is also per machine.
 - Not yet run against a live loop: no agent has been started from a file this app saved.
+- "In flight" is the tickets in the driver's `loop-handles.json`, read from each entry's `tid`. A driver that saves the ticket id under another name shows none in flight.
 - Model names are free text: the app does not ask a harness which models it has.
 - Permission flags and the per-run environment overrides are not shown.
 - The log has times and no dates, so the app cannot say how long something has waited.
