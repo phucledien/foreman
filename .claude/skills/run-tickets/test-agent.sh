@@ -1,5 +1,6 @@
 #!/bin/bash
-# test-agent.sh - agent.sh with a fake claude: tool detection, the plain (headless)
+# test-agent.sh - agent.sh with a fake claude, codex and opencode: tool detection, the
+# harness and model per role from agents.toml, orchestrator.sh, the plain (headless)
 # tool, the rex tool against a fake rex that keeps its blocks in files and, when tmux is
 # installed, the tmux tool on a private tmux server. No network, no real agent, no real
 # Rex pane.
@@ -20,6 +21,7 @@ expect() {
 
 mkdir -p "$T/repo/.claude/skills" "$T/repo/.claude/worktrees/x" "$T/bin" "$T/tmp"
 cp -R "$src" "$T/repo/.claude/skills/run-tickets"
+rm "$T/repo/.claude/skills/run-tickets/agents.toml"
 git -c init.templateDir= init -q -b main "$T/repo"
 A="$T/repo/.claude/skills/run-tickets/agent.sh"
 
@@ -28,6 +30,7 @@ cat > "$T/bin/claude" <<FAKE
 printf 'ARGS' >> "$T/claude.log"
 for a in "\$@"; do printf ' [%s]' "\$(printf '%s' "\$a" | head -1)" >> "$T/claude.log"; done
 echo >> "$T/claude.log"
+echo "ENV advisor-off=\${CLAUDE_CODE_DISABLE_ADVISOR_TOOL:-} compact=\${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-}" >> "$T/claude.log"
 if [ "\$1" = "-p" ]; then
     sleep 2
     exit 0
@@ -89,6 +92,9 @@ FAKE
 chmod +x "$T/bin/rex"
 export PATH="$T/bin:$PATH" TMPDIR="$T/tmp" RUN_TICKETS_CLAUDE="$T/bin/claude" FAKE_REX="$T/rex"
 unset REX_SESSION TMUX RUN_TICKETS_TOOL RUN_TICKETS_FLAGS RUN_TICKETS_MODEL
+unset RUN_TICKETS_IMPL_MODEL RUN_TICKETS_REVIEW_MODEL RUN_TICKETS_ADVISOR RUN_TICKETS_COMPACT_AT
+unset CLAUDE_CODE_DISABLE_ADVISOR_TOOL CLAUDE_CODE_AUTO_COMPACT_WINDOW
+unset RUN_TICKETS_CONFIG RUN_TICKETS_IMPL_HARNESS RUN_TICKETS_REVIEW_HARNESS RUN_TICKETS_CODEX RUN_TICKETS_OPENCODE RUN_TICKETS_CODEX_FLAGS RUN_TICKETS_OPENCODE_FLAGS
 
 expect "no multiplexer in the environment: plain" [ "$(bash "$A" tool)" = plain ]
 expect "REX_SESSION set: rex" [ "$(REX_SESSION=s bash "$A" tool)" = rex ]
@@ -104,6 +110,7 @@ h="$(RUN_TICKETS_SIM="iPhone 17" RUN_TICKETS_FLAGS="--flag-a" bash "$A" start im
 expect "plain start: a plain handle" bash -c "case '$h' in plain:*-*) ;; *) exit 1 ;; esac"
 sleep 1
 expect "plain start: headless, with the model, the flags and a session id" grep -q "^ARGS \[-p\] \[--model\] \[claude-opus-5-5\] \[--flag-a\] \[--session-id\] \[${h#plain:}\] \[-n\] \[TK-1 impl\]" "$T/claude.log"
+expect "plain start: the advisor is off and the context is summarized at 200000" bash -c "[ \"\$(grep -c '^ENV' '$T/claude.log')\" = 1 ] && grep -qx 'ENV advisor-off=1 compact=200000' '$T/claude.log'"
 expect "plain start: the prompt names the ticket" grep -q "implementer for TK-1 (GitHub issue #41)" "$T/tmp/run-tickets/TK-1-impl.md"
 expect "plain start: the simulator is filled in, an unset placeholder reads none" bash -c "grep -q 'TK_SIM=\"iPhone 17\"' '$T/tmp/run-tickets/TK-1-impl.md' && grep -q '^- none$' '$T/tmp/run-tickets/TK-1-impl.md' && ! grep -q '{{' '$T/tmp/run-tickets/TK-1-impl.md'"
 expect "plain: busy while the agent runs" bash "$A" busy "$h"
@@ -125,6 +132,42 @@ expect "RUN_TICKETS_NOTE ends the prompt of an agent that takes over" bash -c "t
 bash "$A" tell "$h" "round 1 was posted"
 sleep 0.3
 expect "plain: tell resumes the same session with the message" grep -q "\[--resume\] \[${h#plain:}\] \[round 1 was posted\]" "$T/claude.log"
+expect "plain: the resumed session has the same two limits" bash -c "tail -1 '$T/claude.log' | grep -qx 'ENV advisor-off=1 compact=200000'"
+
+sleep 2.5
+: > "$T/claude.log"
+hr="$(RUN_TICKETS_REVIEW_MODEL=claude-sonnet-5-5 bash "$A" start review TK-7 47 docs/x reviewer 2>/dev/null)"
+RUN_TICKETS_REVIEW_MODEL=claude-sonnet-5-5 bash "$A" start impl TK-7 47 docs/x implementer >/dev/null 2>&1
+sleep 0.5
+expect "a role model: the reviewer runs on RUN_TICKETS_REVIEW_MODEL" grep -q "^ARGS \[-p\] \[--model\] \[claude-sonnet-5-5\] \[--session-id\] \[${hr#plain:}\] \[-n\] \[TK-7 review\]" "$T/claude.log"
+expect "a role model: the implementer keeps the default model" grep -q "^ARGS \[-p\] \[--model\] \[claude-opus-5-5\] .*\[TK-7 impl\]" "$T/claude.log"
+sleep 2.5
+bash "$A" tell "$hr" "the author responded"
+sleep 0.3
+expect "a role model: tell resumes the reviewer on its own model, with the setting gone" grep -q "^ARGS \[-p\] \[--model\] \[claude-sonnet-5-5\] \[--resume\] \[${hr#plain:}\] \[the author responded\]" "$T/claude.log"
+sleep 2.5
+: > "$T/claude.log"
+RUN_TICKETS_IMPL_MODEL=claude-sonnet-5-5 RUN_TICKETS_MODEL=claude-haiku-5-5 bash "$A" start impl TK-8 48 docs/x implementer >/dev/null 2>&1
+RUN_TICKETS_IMPL_MODEL=claude-sonnet-5-5 RUN_TICKETS_MODEL=claude-haiku-5-5 bash "$A" start review TK-8 48 docs/x reviewer >/dev/null 2>&1
+sleep 0.5
+expect "a role model: RUN_TICKETS_IMPL_MODEL is the implementer's, RUN_TICKETS_MODEL the other role's" bash -c "grep -q '^ARGS \[-p\] \[--model\] \[claude-sonnet-5-5\] .*\[TK-8 impl\]' '$T/claude.log' && grep -q '^ARGS \[-p\] \[--model\] \[claude-haiku-5-5\] .*\[TK-8 review\]' '$T/claude.log'"
+sleep 2.5
+: > "$T/claude.log"
+RUN_TICKETS_ADVISOR=1 RUN_TICKETS_COMPACT_AT=off bash "$A" start impl TK-9 49 docs/x implementer >/dev/null 2>&1
+sleep 0.5
+expect "RUN_TICKETS_ADVISOR=1 and RUN_TICKETS_COMPACT_AT=off: neither limit is set" grep -qx "ENV advisor-off= compact=" "$T/claude.log"
+sleep 2.5
+: > "$T/claude.log"
+RUN_TICKETS_COMPACT_AT=150000 bash "$A" start impl TK-9 49 docs/x implementer >/dev/null 2>&1
+sleep 0.5
+expect "RUN_TICKETS_COMPACT_AT=150000 reaches the agent" grep -qx "ENV advisor-off=1 compact=150000" "$T/claude.log"
+sleep 2.5
+: > "$T/claude.log"
+for bad in 200k 5000; do
+    rc=0
+    RUN_TICKETS_COMPACT_AT="$bad" bash "$A" start impl TK-9 49 docs/x implementer >/dev/null 2>&1 || rc=$?
+    expect "RUN_TICKETS_COMPACT_AT=$bad: exit 2 and no agent started" bash -c "[ $rc -eq 2 ] && [ ! -s '$T/claude.log' ]"
+done
 
 expect "--help lists close" bash -c "bash '$A' --help | grep -q 'agent.sh close <handle>'"
 rc=0
@@ -154,6 +197,7 @@ expect "plain close: a handle agent.sh did not start that is gone already: exit 
 r1="$(REX_SESSION=s RUN_TICKETS_TOOL=rex bash "$A" start impl TK-4 44 docs/x implementer)"
 r2="$(REX_SESSION=s RUN_TICKETS_TOOL=rex bash "$A" start review TK-4 44 docs/x reviewer --beside "$r1")"
 expect "rex start: block handles, the reviewer split beside in one tab" bash -c "[ '$r1' = rex:block:2 ] && [ '$r2' = rex:block:3 ] && [ \"\$(cat '$T/rex/blocks/block:3')\" = window:1 ]"
+expect "rex start: the pane command carries the two limits" bash -c "[ \"\$(grep -c 'exec env .* CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1 CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000\$' '$T/rex/calls')\" = 2 ]"
 expect "rex close: exit 0" env REX_SESSION=s bash "$A" close "$r1"
 expect "rex close: the pane is closed" bash -c "[ ! -f '$T/rex/blocks/block:2' ] && grep -qx 'block close -s s block:2' '$T/rex/calls'"
 expect "rex close: the tab stays while another pane is in it" bash -c "[ -f '$T/rex/windows/window:1' ] && ! grep -q '^window close' '$T/rex/calls'"
@@ -168,6 +212,195 @@ expect "rex close: a pane agent.sh did not start: exit 1" [ "$rc" -eq 1 ]
 expect "rex close: a handle agent.sh did not start that is gone already: exit 0" env REX_SESSION=s bash "$A" close rex:block:77
 expect "rex close: that pane and its tab are left open" bash -c "[ -f '$T/rex/blocks/block:99' ] && [ -f '$T/rex/windows/window:1' ] && ! grep -q 'close -s s block:99' '$T/rex/calls'"
 
+seen() {
+    local n=0
+    while [ "$n" -lt 80 ]; do
+        [ "$(grep -c "${3:-^ARGS}" "$1" 2>/dev/null)" -ge "$2" ] && return 0
+        sleep 0.1
+        n=$((n + 1))
+    done
+    return 0
+}
+export FAKE_DIR="$T"
+cat > "$T/bin/codex" <<'FAKE'
+#!/bin/bash
+line=ARGS
+for a in "$@"; do line="$line [$(printf '%s' "$a" | head -1)]"; done
+printf '%s\nENV advisor-off=%s cwd=%s\n' "$line" "${CLAUDE_CODE_DISABLE_ADVISOR_TOOL:-}" "$(basename "$PWD")" >> "$FAKE_DIR/codex.log"
+if [ -f "$FAKE_DIR/dead" ]; then
+    echo "error: not logged in"
+    exit 1
+fi
+echo "Reading additional input from stdin..."
+echo '{"type":"thread.started","thread_id":"thread-123"}'
+echo '{"type":"turn.started"}'
+sleep 1
+FAKE
+cat > "$T/bin/opencode" <<'FAKE'
+#!/bin/bash
+line=ARGS
+for a in "$@"; do line="$line [$(printf '%s' "$a" | head -1)]"; done
+echo "$line" >> "$FAKE_DIR/opencode.log"
+echo '{"type":"step_start","sessionID":"ses_abc","part":{"sessionID":"ses_abc"}}'
+sleep 1
+FAKE
+chmod +x "$T/bin/codex" "$T/bin/opencode"
+cat > "$T/mixed.toml" <<'CFG'
+[roles.implementer]
+harness = "opencode"
+model = "opencode/deepseek-v4.1-flash"
+
+[roles.reviewer]
+harness = "codex"
+model = "gpt-6.2-sol"
+
+[roles.spec-reviewer]
+harness = "claude"
+model = "claude-sonnet-5-5"
+
+[harness.claude]
+advisor = true
+compact_at = "off"
+CFG
+sleep 2.5
+: > "$T/claude.log"
+: > "$T/codex.log"
+: > "$T/opencode.log"
+export RUN_TICKETS_CONFIG="$T/mixed.toml"
+hc="$(RUN_TICKETS_FLAGS="--claude-flag" RUN_TICKETS_CODEX_FLAGS="-c sandbox_mode=x" bash "$A" start review TK-10 50 docs/x reviewer 2>/dev/null)"
+seen "$T/codex.log" 1
+expect "codex reviewer: a plain handle" bash -c "case '$hc' in plain:*-*) ;; *) exit 1 ;; esac"
+expect "codex reviewer: codex exec with its model and its own flags, none of Claude's" grep -q "^ARGS \[exec\] \[--json\] \[-m\] \[gpt-6.2-sol\] \[-c\] \[sandbox_mode=x\] \[You are the reviewer for TK-10 " "$T/codex.log"
+expect "codex reviewer: no claude started, it runs in the worktree with no Claude limit" bash -c "[ ! -s '$T/claude.log' ] && grep -qx 'ENV advisor-off= cwd=x' '$T/codex.log'"
+expect "codex reviewer: busy while it runs" bash "$A" busy "$hc"
+sleep 1.5
+bash "$A" tell "$hc" "the author responded"
+seen "$T/codex.log" 2
+expect "codex reviewer: tell resumes the thread its log named" grep -qx "ARGS \[exec\] \[resume\] \[--json\] \[-m\] \[gpt-6.2-sol\] \[thread-123\] \[the author responded\]" "$T/codex.log"
+sleep 1.5
+touch "$T/dead"
+hd="$(bash "$A" start review TK-11 51 docs/x reviewer 2>/dev/null)"
+seen "$T/codex.log" 3
+sleep 0.5
+rm "$T/dead"
+before="$(grep -c '^ARGS' "$T/codex.log")"
+rc=0
+bash "$A" tell "$hd" "hello" >/dev/null 2>&1 || rc=$?
+expect "codex: a start that died gave no session id, tell exits 3 and starts nothing" bash -c "[ $rc -eq 3 ] && [ \"\$(grep -c '^ARGS' '$T/codex.log')\" = $before ]"
+
+ho="$(RUN_TICKETS_OPENCODE_FLAGS="--auto" bash "$A" start impl TK-10 50 docs/x implementer 2>/dev/null)"
+seen "$T/opencode.log" 1
+expect "opencode implementer: opencode run with its model, its flags and a title" grep -q "^ARGS \[run\] \[--format\] \[json\] \[-m\] \[opencode/deepseek-v4.1-flash\] \[--auto\] \[--title\] \[TK-10 impl\] \[You are the implementer for TK-10 " "$T/opencode.log"
+sleep 1.5
+bash "$A" tell "$ho" "round 1 was posted"
+seen "$T/opencode.log" 2
+expect "opencode implementer: tell continues the session its log named" grep -qx "ARGS \[run\] \[--format\] \[json\] \[-m\] \[opencode/deepseek-v4.1-flash\] \[-s\] \[ses_abc\] \[round 1 was posted\]" "$T/opencode.log"
+read -r ho_pid _ < "$T/tmp/run-tickets/${ho#plain:}.pid"
+expect "opencode implementer: close ends it like any plain agent" bash -c "kill -0 $ho_pid && bash '$A' close '$ho' && ! kill -0 $ho_pid"
+
+bash "$A" start review SPEC-1 60 docs/x spec-reviewer >/dev/null 2>&1
+seen "$T/claude.log" 1 '^ENV'
+expect "a role named after a prompt wins for that prompt, with the file's Claude settings" bash -c "grep -q '^ARGS \[-p\] \[--model\] \[claude-sonnet-5-5\] .*\[SPEC-1 review\]' '$T/claude.log' && grep -qx 'ENV advisor-off= compact=' '$T/claude.log'"
+sleep 2.5
+: > "$T/claude.log"
+: > "$T/codex.log"
+RUN_TICKETS_REVIEW_HARNESS=claude RUN_TICKETS_ADVISOR=0 bash "$A" start review TK-12 52 docs/x reviewer >/dev/null 2>&1
+seen "$T/claude.log" 1 '^ENV'
+expect "the environment's harness wins, the file's model for the other harness is dropped, RUN_TICKETS_ADVISOR=0 turns the advisor off" bash -c "[ ! -s '$T/codex.log' ] && grep -q '^ARGS \[-p\] \[--model\] \[claude-opus-5-5\] ' '$T/claude.log' && grep -qx 'ENV advisor-off=1 compact=' '$T/claude.log'"
+RUN_TICKETS_MODEL=claude-haiku-5-5 bash "$A" start review TK-12 52 docs/x reviewer >/dev/null 2>&1
+seen "$T/codex.log" 1
+expect "RUN_TICKETS_MODEL is for Claude roles: a codex role keeps its own model" grep -q "^ARGS \[exec\] \[--json\] \[-m\] \[gpt-6.2-sol\] \[You are" "$T/codex.log"
+sleep 2.5
+: > "$T/codex.log"
+printf '{"roles":{"reviewer":{"harness":"codex"}}}\n' > "$T/mixed.json"
+RUN_TICKETS_CONFIG="$T/mixed.json" bash "$A" start review TK-12 52 docs/x reviewer >/dev/null 2>&1
+seen "$T/codex.log" 1
+expect "a .json config of the same shape works, and no model means none is passed" grep -q "^ARGS \[exec\] \[--json\] \[You are the reviewer" "$T/codex.log"
+sleep 1.5
+: > "$T/codex.log"
+: > "$T/claude.log"
+printf '[roles.reviewer]\nharness = "cursor"\n' > "$T/bad.toml"
+printf '[roles\n' > "$T/broken.toml"
+for cfg in bad.toml broken.toml none.toml; do
+    rc=0
+    RUN_TICKETS_CONFIG="$T/$cfg" bash "$A" start review TK-12 52 docs/x reviewer >/dev/null 2>&1 || rc=$?
+    expect "config $cfg (an unknown harness, a file that does not parse, no file): exit 2 and no agent" bash -c "[ $rc -eq 2 ] && [ ! -s '$T/codex.log' ] && [ ! -s '$T/claude.log' ]"
+done
+rc=0
+RUN_TICKETS_CODEX=no-such-codex bash "$A" start review TK-12 52 docs/x reviewer >/dev/null 2>&1 || rc=$?
+expect "a harness that is not installed: exit 2" [ "$rc" -eq 2 ]
+
+calls="$(wc -l < "$T/rex/calls" | tr -d ' ')"
+x1="$(REX_SESSION=s RUN_TICKETS_TOOL=rex RUN_TICKETS_IMPL_HARNESS=claude bash "$A" start impl TK-13 53 docs/x implementer)"
+x2="$(REX_SESSION=s RUN_TICKETS_TOOL=rex bash "$A" start review TK-13 53 docs/x reviewer --beside "$x1" 2>/dev/null)"
+expect "rex: a Claude implementer gets a pane, the codex reviewer beside it runs headless with no split" bash -c "case '$x1' in rex:*) ;; *) exit 1 ;; esac; case '$x2' in plain:*) ;; *) exit 1 ;; esac; [ \"\$(tail -n +$((calls + 1)) '$T/rex/calls' | grep -c '^split')\" = 0 ]"
+x3="$(REX_SESSION=s RUN_TICKETS_TOOL=rex RUN_TICKETS_REVIEW_HARNESS=claude bash "$A" start review TK-13 53 docs/x reviewer --beside "$x2")"
+expect "rex: a Claude reviewer beside a headless agent opens a tab of its own" bash -c "case '$x3' in rex:*) ;; *) exit 1 ;; esac; tail -1 '$T/rex/calls' | grep -q '^window new'"
+unset RUN_TICKETS_CONFIG
+for r in impl review orchestrator; do
+    expect "the shipped agents.toml gives $r a harness the loop knows" bash -c "RUN_TICKETS_CONFIG='$src/agents.toml' python3 -I '$src/agents.py' $r | head -1 | grep -Eqx 'claude|codex|opencode'"
+done
+cat > "$T/odd.toml" <<'CFG'
+# who reviews
+[roles.reviewer]   # a note
+harness="codex"   # another
+model = "a#b"
+
+[harness.claude]
+advisor = true # on
+compact_at   =   150000
+CFG
+cat > "$T/same.py" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import agents
+small = agents.small_toml(open(sys.argv[2]).read(), sys.argv[2])
+try:
+    import tomllib
+except ImportError:
+    sys.exit(0)
+with open(sys.argv[2], "rb") as f:
+    sys.exit(0 if small == tomllib.load(f) else 1)
+PY
+cat > "$T/refuse.py" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import agents
+taken = []
+for text in ['a = [1]', 'a = {b = 1}', 'a = "x\\n"', "a = 'x'", 'a = 1\na = 2', 'a = 1.5', '["a"]', '[a', 'a = "x', 'a', '[a]\nb = 1\n[a.b]']:
+    try:
+        agents.small_toml(text, "x")
+        taken.append(text)
+    except ValueError:
+        pass
+print(taken)
+sys.exit(1 if taken else 0)
+PY
+for f in "$src/agents.toml" "$T/mixed.toml" "$T/odd.toml"; do
+    expect "the small TOML reader for Python before 3.11 reads $(basename "$f") as tomllib does" python3 -I -B "$T/same.py" "$src" "$f"
+done
+expect "the small TOML reader refuses what it does not know (a list, an inline table, an escape, a number with a point)" python3 -I -B "$T/refuse.py" "$src"
+RUN_TICKETS_CONFIG="$T/odd.toml" python3 -I "$src/agents.py" review > "$T/odd.out"
+expect "a file with notes after its values is read: harness, model, advisor and size" bash -c "[ \"\$(tr '\n' ' ' < '$T/odd.out')\" = 'codex a#b 1 150000 ' ]"
+old="00000000-0000-0000-0000-00000000000a"
+printf '%s\n' "$T/repo/.claude/worktrees/x" > "$T/tmp/run-tickets/$old.dir"
+printf '1 x\n' > "$T/tmp/run-tickets/$old.pid"
+: > "$T/claude.log"
+RUN_TICKETS_CONFIG="$T/mixed.toml" bash "$A" tell "plain:$old" "still there"
+seen "$T/claude.log" 1 '^ENV'
+expect "a plain session from before the file, with no saved harness: tell resumes it on Claude with the default model" grep -qx "ARGS \[-p\] \[--model\] \[claude-opus-5-5\] \[--resume\] \[$old\] \[still there\]" "$T/claude.log"
+sleep 2.5
+
+O="$T/repo/.claude/skills/run-tickets/orchestrator.sh"
+: > "$T/claude.log"
+printf '[roles.orchestrator]\nmodel = "claude-sonnet-5-5"\n' > "$T/orch.toml"
+RUN_TICKETS_CONFIG="$T/orch.toml" RUN_TICKETS_MODEL=claude-haiku-5-5 bash "$O" --flag-x </dev/null >/dev/null 2>&1 || true
+expect "orchestrator.sh: claude on the file's model, the other arguments passed on" grep -qx "ARGS \[--model\] \[claude-sonnet-5-5\] \[--flag-x\]" "$T/claude.log"
+printf '[roles.orchestrator]\nharness = "codex"\n' > "$T/orch2.toml"
+rc=0
+RUN_TICKETS_CONFIG="$T/orch2.toml" bash "$O" </dev/null >/dev/null 2>&1 || rc=$?
+expect "orchestrator.sh: another harness for the orchestrator: exit 2" [ "$rc" -eq 2 ]
+
 if command -v tmux >/dev/null 2>&1; then
     real_tmux="$(command -v tmux)"
     printf '#!/bin/bash\nexec "%s" -L "tk-test-%s" -f /dev/null "$@"\n' "$real_tmux" "$$" > "$T/bin/tmux"
@@ -179,6 +412,7 @@ if command -v tmux >/dev/null 2>&1; then
     expect "tmux start: a tmux pane handle" bash -c "case '$h' in tmux:%*) ;; *) exit 1 ;; esac"
     sleep 0.7
     expect "tmux start: interactive, named, with the prompt" grep -q "^ARGS \[--model\] \[claude-opus-5-5\] \[-n\] \[TK-2 impl\] \[You are the implementer for TK-2" "$T/claude.log"
+    expect "tmux start: the pane has the two limits" grep -qx "ENV advisor-off=1 compact=200000" "$T/claude.log"
     expect "tmux: a window named for the agent" bash -c "tmux list-windows -F '#{window_name}' | grep -qx 'TK-2 impl'"
     expect "tmux: busy while the agent works" bash "$A" busy "$h"
     rc=0

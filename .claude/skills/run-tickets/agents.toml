@@ -1,0 +1,41 @@
+# Which harness and model each role of the ticket loop runs on.
+#
+# harness is claude (Claude Code), codex or opencode. model is that harness's own
+# name for a model; leave it out for the harness's default. A role named after a
+# prompt (spec-drafter, spec-reviewer) overrides implementer or reviewer for that
+# prompt only.
+#
+# One run can override a line from the environment: RUN_TICKETS_IMPL_HARNESS,
+# RUN_TICKETS_REVIEW_HARNESS, RUN_TICKETS_IMPL_MODEL, RUN_TICKETS_REVIEW_MODEL,
+# RUN_TICKETS_MODEL (Claude roles only), RUN_TICKETS_ADVISOR (1 or 0) and
+# RUN_TICKETS_COMPACT_AT. RUN_TICKETS_CONFIG names another file, .toml or .json.
+#
+# Permission flags are not kept here: they are the owner's choice for a run, in
+# RUN_TICKETS_FLAGS (claude), RUN_TICKETS_CODEX_FLAGS and RUN_TICKETS_OPENCODE_FLAGS.
+#
+# Only a claude agent gets a tab or a pane. A codex or opencode agent runs in the
+# background with a log file, and the Claude Code guard hook does not bind it.
+
+[roles.orchestrator]
+harness = "claude"
+model = "claude-opus-5-5"
+
+[roles.implementer]
+harness = "claude"
+model = "claude-opus-5-5"
+
+[roles.reviewer]
+harness = "claude"
+model = "claude-opus-5-5"
+
+# [roles.reviewer]
+# harness = "codex"
+# model = "gpt-6.2-sol"
+#
+# [roles.implementer]
+# harness = "opencode"
+# model = "opencode/deepseek-v4.1-flash"
+
+[harness.claude]
+advisor = false
+compact_at = 200000

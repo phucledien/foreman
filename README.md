@@ -64,7 +64,7 @@ The guide is [docs/SETUP.md](docs/SETUP.md). It copies the kit, creates the boar
 
 | Path | What it is |
 |---|---|
-| [`.claude/skills/run-tickets/`](.claude/skills/run-tickets/SKILL.md) | The orchestrator playbook, the driver (`loop.py`), the agent starter (`agent.sh`), the state reader (`state.sh`), the four agent prompts and a recovery guide. |
+| [`.claude/skills/run-tickets/`](.claude/skills/run-tickets/SKILL.md) | The orchestrator playbook, the driver (`loop.py`), the agent starter (`agent.sh`), who runs each role (`agents.toml`), the state reader (`state.sh`), the four agent prompts and a recovery guide. |
 | [`.claude/skills/ship-pr/`](.claude/skills/ship-pr/SKILL.md) | How one change goes from a ticket to a merged PR. |
 | [`scripts/pr-merge.sh`](scripts/pr-merge.sh) | The merge gate: the only way to merge. |
 | [`scripts/board.sh`](scripts/board.sh) | Reads and moves tickets on the GitHub Project board. |
