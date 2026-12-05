@@ -334,9 +334,29 @@ expect "a harness that is not installed: exit 2" [ "$rc" -eq 2 ]
 calls="$(wc -l < "$T/rex/calls" | tr -d ' ')"
 x1="$(REX_SESSION=s RUN_TICKETS_TOOL=rex RUN_TICKETS_IMPL_HARNESS=claude bash "$A" start impl TK-13 53 docs/x implementer)"
 x2="$(REX_SESSION=s RUN_TICKETS_TOOL=rex bash "$A" start review TK-13 53 docs/x reviewer --beside "$x1" 2>/dev/null)"
-expect "rex: a Claude implementer gets a pane, the codex reviewer beside it runs headless with no split" bash -c "case '$x1' in rex:*) ;; *) exit 1 ;; esac; case '$x2' in plain:*) ;; *) exit 1 ;; esac; [ \"\$(tail -n +$((calls + 1)) '$T/rex/calls' | grep -c '^split')\" = 0 ]"
+expect "rex: a Claude implementer gets a pane, the codex reviewer beside it gets a pane that splits" bash -c "case '$x1' in rex:*) ;; *) exit 1 ;; esac; case '$x2' in plain:*) ;; *) exit 1 ;; esac; [ -f '$T/tmp/run-tickets/${x2#plain:}.pane' ] && [ \"\$(tail -n +$((calls + 1)) '$T/rex/calls' | grep -c '^split')\" = 1 ]"
 x3="$(REX_SESSION=s RUN_TICKETS_TOOL=rex RUN_TICKETS_REVIEW_HARNESS=claude bash "$A" start review TK-13 53 docs/x reviewer --beside "$x2")"
-expect "rex: a Claude reviewer beside a headless agent opens a tab of its own" bash -c "case '$x3' in rex:*) ;; *) exit 1 ;; esac; tail -1 '$T/rex/calls' | grep -q '^window new'"
+expect "rex: a Claude reviewer beside a codex pane splits that pane" bash -c "case '$x3' in rex:*) ;; *) exit 1 ;; esac; tail -1 '$T/rex/calls' | grep -q '^split'"
+
+: > "$T/rex/calls"
+: > "$T/codex.log"
+: > "$T/opencode.log"
+rc="$(REX_SESSION=s RUN_TICKETS_TOOL=rex bash "$A" start review TK-14 54 docs/x reviewer 2>/dev/null)"
+seen "$T/codex.log" 1
+expect "rex: a codex reviewer is plain and gets a labelled pane tailing its log" bash -c "case '$rc' in plain:*) ;; *) exit 1 ;; esac; [ -f '$T/tmp/run-tickets/${rc#plain:}.pane' ] && grep -q '^window new -s s TK-14 review' '$T/rex/calls'"
+sleep 1.2
+bash "$A" tell "$rc" "one line"
+seen "$T/codex.log" 2
+expect "rex: tell reaches the codex agent in a pane by resuming its session" grep -qx "ARGS \[exec\] \[resume\] \[--json\] \[-m\] \[gpt-6.2-sol\] \[thread-123\] \[one line\]" "$T/codex.log"
+expect "rex: close of a codex agent closes its pane and ends the run" bash -c "pane=\$(cat '$T/tmp/run-tickets/${rc#plain:}.pane') && REX_SESSION=s bash '$A' close '$rc' && [ ! -f '$T/rex/blocks/\${pane#rex:}' ]"
+ro="$(REX_SESSION=s RUN_TICKETS_TOOL=rex bash "$A" start impl TK-15 55 docs/x implementer 2>/dev/null)"
+seen "$T/opencode.log" 1
+expect "rex: an opencode implementer is plain and gets a labelled pane tailing its log" bash -c "case '$ro' in plain:*) ;; *) exit 1 ;; esac; [ -f '$T/tmp/run-tickets/${ro#plain:}.pane' ] && grep -q '^window new -s s TK-15 impl' '$T/rex/calls'"
+sleep 1.2
+bash "$A" tell "$ro" "one line"
+seen "$T/opencode.log" 2
+expect "rex: tell reaches the opencode agent in a pane by continuing its session" grep -qx "ARGS \[run\] \[--format\] \[json\] \[-m\] \[opencode/deepseek-v4.1-flash\] \[-s\] \[ses_abc\] \[one line\]" "$T/opencode.log"
+expect "rex: close of an opencode agent closes its pane and ends the run" bash -c "pane=\$(cat '$T/tmp/run-tickets/${ro#plain:}.pane') && REX_SESSION=s bash '$A' close '$ro' && [ ! -f '$T/rex/blocks/\${pane#rex:}' ]"
 unset RUN_TICKETS_CONFIG
 for r in impl review orchestrator; do
     expect "the shipped agents.toml gives $r a harness the loop knows" bash -c "RUN_TICKETS_CONFIG='$src/agents.toml' python3 -I '$src/agents.py' $r | head -1 | grep -Eqx 'claude|codex|opencode'"
@@ -452,6 +472,26 @@ if command -v tmux >/dev/null 2>&1; then
     echo "tmux:$other 1" >> "$T/tmp/run-tickets/started"
     expect "tmux close: a handle saved under another tmux server is gone: exit 0" bash "$A" close "tmux:$other"
     expect "tmux close: the pane now under that id is left open" bash -c "tmux list-panes -a -F '#{pane_id}' | grep -qx '$other'"
+    export RUN_TICKETS_CONFIG="$T/mixed.toml"
+    : > "$T/codex.log"
+    tc="$(bash "$A" start review TK-16 56 docs/x reviewer 2>/dev/null)"
+    seen "$T/codex.log" 1
+    expect "tmux: a codex reviewer is plain, in a window named for the agent that tails its log" bash -c "case '$tc' in plain:*) ;; *) exit 1 ;; esac; [ -f '$T/tmp/run-tickets/${tc#plain:}.pane' ] && tmux list-windows -F '#{window_name}' | grep -qx 'TK-16 review'"
+    sleep 1.2
+    bash "$A" tell "$tc" "one line"
+    seen "$T/codex.log" 2
+    expect "tmux: tell reaches the codex agent by resuming its session" grep -qx "ARGS \[exec\] \[resume\] \[--json\] \[-m\] \[gpt-6.2-sol\] \[thread-123\] \[one line\]" "$T/codex.log"
+    expect "tmux: close of a codex agent kills the pane that tailed its log" bash -c "pane=\$(cat '$T/tmp/run-tickets/${tc#plain:}.pane') && bash '$A' close '$tc' && ! tmux list-panes -a -F '#{pane_id}' | grep -qx \"\${pane#tmux:}\""
+    : > "$T/opencode.log"
+    to="$(bash "$A" start impl TK-17 57 docs/x implementer 2>/dev/null)"
+    seen "$T/opencode.log" 1
+    expect "tmux: an opencode implementer is plain, in a window named for the agent" bash -c "case '$to' in plain:*) ;; *) exit 1 ;; esac; [ -f '$T/tmp/run-tickets/${to#plain:}.pane' ] && tmux list-windows -F '#{window_name}' | grep -qx 'TK-17 impl'"
+    sleep 1.2
+    bash "$A" tell "$to" "one line"
+    seen "$T/opencode.log" 2
+    expect "tmux: tell reaches the opencode agent by continuing its session" grep -qx "ARGS \[run\] \[--format\] \[json\] \[-m\] \[opencode/deepseek-v4.1-flash\] \[-s\] \[ses_abc\] \[one line\]" "$T/opencode.log"
+    expect "tmux: close of an opencode agent kills the pane that tailed its log" bash -c "pane=\$(cat '$T/tmp/run-tickets/${to#plain:}.pane') && bash '$A' close '$to' && ! tmux list-panes -a -F '#{pane_id}' | grep -qx \"\${pane#tmux:}\""
+    unset RUN_TICKETS_CONFIG
     tmux kill-server || true
 else
     echo "skipped: tmux cases, tmux is not installed"
