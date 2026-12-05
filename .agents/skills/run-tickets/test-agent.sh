@@ -94,6 +94,7 @@ export PATH="$T/bin:$PATH" TMPDIR="$T/tmp" RUN_TICKETS_CLAUDE="$T/bin/claude" FA
 unset REX_SESSION TMUX RUN_TICKETS_TOOL RUN_TICKETS_FLAGS RUN_TICKETS_MODEL
 unset RUN_TICKETS_IMPL_MODEL RUN_TICKETS_REVIEW_MODEL RUN_TICKETS_ADVISOR RUN_TICKETS_COMPACT_AT
 unset CLAUDE_CODE_DISABLE_ADVISOR_TOOL CLAUDE_CODE_AUTO_COMPACT_WINDOW
+unset BOARD_OWNER BOARD_OWNER_KIND BOARD_NUMBER
 unset RUN_TICKETS_CONFIG RUN_TICKETS_IMPL_HARNESS RUN_TICKETS_REVIEW_HARNESS RUN_TICKETS_CODEX RUN_TICKETS_OPENCODE RUN_TICKETS_CODEX_FLAGS RUN_TICKETS_OPENCODE_FLAGS
 
 expect "no multiplexer in the environment: plain" [ "$(bash "$A" tool)" = plain ]
@@ -455,5 +456,9 @@ if command -v tmux >/dev/null 2>&1; then
 else
     echo "skipped: tmux cases, tmux is not installed"
 fi
+rb="$(BOARD_OWNER=acme BOARD_OWNER_KIND=orgs BOARD_NUMBER=7 REX_SESSION=s RUN_TICKETS_TOOL=rex bash "$A" start impl TK-12 52 docs/x implementer)"
+expect "rex start: the board settings go to the pane" grep -q 'CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000 BOARD_OWNER=acme BOARD_OWNER_KIND=orgs BOARD_NUMBER=7$' "$T/rex/calls"
+expect "rex start: no board setting, none passed" bash -c "[ \"\$(grep -c 'BOARD_' '$T/rex/calls')\" = 1 ]"
+env REX_SESSION=s bash "$A" close "$rb" >/dev/null 2>&1 || true
 echo "failures: $fails"
 [ "$fails" -eq 0 ]
