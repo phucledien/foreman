@@ -20,10 +20,10 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/foreman-overview.svg" alt="The foreman terminal app: two tickets that need the owner, two in flight, the driver running and the tail of the log" width="900">
+  <img src="docs/images/foreman.gif" alt="A recording of the foreman terminal app: a ticket is escalated and another merges while the Overview is open, then the Tickets, Log and Config views, where the reviewer is moved to another harness and saved" width="900">
 </p>
 
-<p align="center"><sub>The terminal app on made-up data: two projects, and what waits on you first.</sub></p>
+<p align="center"><sub>The terminal app on made-up data: the loop moves, then the four views and a change to who runs the reviewer.</sub></p>
 
 ## What you get
 
@@ -98,18 +98,6 @@ cargo run --release -- --status  # the same overview as text, for a script or an
 | `space`, `e`, `s`, `u` | in Config: change a row, type a value, save, drop the changes |
 | `?`, `q` | the keys, quit |
 
-<details>
-<summary><b>Tickets view</b></summary>
-<br>
-<img src="docs/images/foreman-tickets.svg" alt="The Tickets view: five tickets with their PR and state, and the log lines of the selected one" width="900">
-</details>
-
-<details>
-<summary><b>Config view</b>, after moving the reviewer to another harness and saving</summary>
-<br>
-<img src="docs/images/foreman-config.svg" alt="The Config view: the reviewer on codex, and the line that tells the loop to read the saved file" width="900">
-</details>
-
 The text form, for a script or another agent:
 
 ```text
@@ -119,7 +107,7 @@ notes-app: 2 need you, 2 in flight, driver pid 4242 (not checked against GitHub)
 shop-api: 0 need you, 1 in flight, no driver (not checked against GitHub)
 ```
 
-All three pictures and the text are made-up data. [apps/foreman/README.md](apps/foreman/README.md) has the details: what "needs you" means, where a saved config goes, and the app's limits.
+The recording and the text are made-up data. [apps/foreman/README.md](apps/foreman/README.md) has the details: what "needs you" means, where a saved config goes, and the app's limits.
 
 ## How the loop works
 

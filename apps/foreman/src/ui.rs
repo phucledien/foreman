@@ -182,7 +182,7 @@ fn log_line(l: &str) -> Line<'static> {
 fn draw_log(f: &mut Frame, app: &mut App, area: Rect) {
     let Some(p) = app.current() else { return };
     let total = p.log.len();
-    let path = p.state_dir.join("loop.log").to_string_lossy().to_string();
+    let path = crate::data::for_eyes(&p.state_dir.join("loop.log"));
     let body = pane(f, area, &format!("Log ({total} lines)"), &path);
     let h = body.height as usize;
     let up = app.log_up.min(total.saturating_sub(h));
@@ -194,7 +194,7 @@ fn draw_log(f: &mut Frame, app: &mut App, area: Rect) {
 
 fn draw_config(f: &mut Frame, app: &App, area: Rect) {
     let Some(p) = app.current() else { return };
-    let repo = p.repo.as_ref().map(|r| r.to_string_lossy().to_string()).unwrap_or_default();
+    let repo = p.repo.as_ref().map(|r| crate::data::for_eyes(r)).unwrap_or_default();
     let body = pane(f, area, "Config: who runs each role", &repo);
     let mut lines = vec![Line::raw("")];
     if !p.config_note.is_empty() {

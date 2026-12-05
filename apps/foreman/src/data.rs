@@ -509,6 +509,13 @@ mod tests {
     }
 
     #[test]
+    fn a_path_under_home_is_shown_short() {
+        let home = std::env::var("HOME").unwrap();
+        assert_eq!(for_eyes(&Path::new(&home).join("Projects/demo")), "~/Projects/demo");
+        assert_eq!(for_eyes(Path::new("/opt/demo")), "/opt/demo");
+    }
+
+    #[test]
     fn ids() {
         assert!(is_ticket_id("TK-131"));
         assert!(is_ticket_id("AB-2:"));
