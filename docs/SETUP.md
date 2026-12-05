@@ -114,7 +114,7 @@ After the owner approves `docs/plan.md`:
 
 ## 9. Start
 
-Open one Claude Code session in the main checkout, in the terminal tool the owner uses, and give it this:
+Open one Claude Code session in the main checkout, in the terminal tool the owner uses (`bash .claude/skills/run-tickets/orchestrator.sh` starts it on the model `agents.toml` names for the orchestrator), and give it this:
 
 ```text
 Run the ticket loop for this repo: follow .claude/skills/run-tickets/SKILL.md.

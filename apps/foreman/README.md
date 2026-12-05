@@ -61,7 +61,7 @@ The log said so (`OWNER MERGE`, `NEED HUMAN` or `STALL`) and GitHub says the PR 
 
 ## Limits
 
-- The kit has no `agents.toml` and no `agents.py` yet, so on a stock copy the Config view has nothing to set.
+- A repo set up from a copy of the kit older than `agents.py` has nothing to set in the Config view until it takes that file, `agents.toml` and the newer `agent.sh`.
 - The app does not read the loop's environment, so it does not say whether a running loop reads your copy. Setting `RUN_TICKETS_CONFIG` is by hand until the app starts the loop itself.
 - Your copy is whole, not a set of overrides: a later change to the repo's `agents.toml` does not reach it. It is also per machine.
 - Not yet run against a live loop: no agent has been started from a file this app saved.

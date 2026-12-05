@@ -5,8 +5,10 @@
 #   agent.sh tool
 #       prints the tool it will use: rex, tmux or plain.
 #   agent.sh start <role> <id> <issue> <branch> <prompt-name> [--beside <handle>]
-#       role is impl or review. Renders prompts/<prompt-name>.md and starts Claude
-#       (model RUN_TICKETS_MODEL, default claude-opus-5-5) in the branch's worktree.
+#       role is impl or review. Renders prompts/<prompt-name>.md and starts the agent
+#       in the branch's worktree, on the harness (claude, codex or opencode) and the
+#       model that agents.toml names for the role (agents.py; the file lists the
+#       environment names that override it for one run).
 #       Prints a handle for the agent. With --beside the agent opens next to that one.
 #   agent.sh tell <handle> <message>
 #       gives <message> to a waiting agent. Nothing is sent, and it exits 1, while the
@@ -28,6 +30,10 @@
 #   plain  anything else, any terminal or none. No panes: the agent runs headless
 #          (claude -p) in the background, its output goes to a log file, and tell
 #          resumes its session. Follow it with: tail -f <log> (the path is printed).
+# A codex or opencode agent is always headless, with a plain handle, whatever the
+# tool: codex exec and opencode run, their events as JSON lines in the log, and tell
+# resumes the session whose id the first of those lines gave. --beside is dropped for
+# it, and for an agent that would open beside one.
 # Another multiplexer (herdr, orca, zellij) works as plain today. To give it panes, add
 # a case to open_agent, tell_agent, agent_busy and close_agent below: open a pane running
 # a command in a directory, type text plus Return into it, read its screen, and close it.
@@ -37,19 +43,39 @@
 # as "none". RUN_TICKETS_NOTE, when set, is added at the end of the prompt: use it to
 # tell an agent that takes over mid-loop where the loop stands. RUN_TICKETS_FLAGS holds
 # extra claude flags (the owner's permission choice), split on spaces, so no flag value
-# may hold a space. RUN_TICKETS_CLAUDE names the claude binary (the test uses it).
+# may hold a space. RUN_TICKETS_CODEX_FLAGS and RUN_TICKETS_OPENCODE_FLAGS do the same
+# for codex and opencode, on the start and on the resume, so give codex only what
+# "codex exec resume" also takes (-c key=value, not -s). RUN_TICKETS_CLAUDE,
+# RUN_TICKETS_CODEX and RUN_TICKETS_OPENCODE name the binaries (the test uses them).
+# Two limits keep a Claude agent's token use down. Its advisor is off, because each
+# advisor call sends the whole session again at the full input price and the reviewer
+# is the second opinion here. Its context is summarized once it passes 200000 tokens
+# (the least is 100000), because every call reads the whole context again. agents.toml
+# holds both ([harness.claude]); RUN_TICKETS_ADVISOR=1 and RUN_TICKETS_COMPACT_AT
+# (a count, or "off") change them for one run.
 # Rendered prompts, logs, pid files and the list of started handles are kept in
 # ${TMPDIR:-/tmp}/run-tickets/.
 # A pane agent counts as waiting only when its screen shows the input prompt and no
 # dialog, so a message is never typed into a permission question.
 # Exit 0 ok, 1 not sent, not busy or not closed, 2 usage, 3 the agent is gone.
 set -euo pipefail
-usage() { sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'; }
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)"
 out="${TMPDIR:-/tmp}/run-tickets"
 claude_bin="${RUN_TICKETS_CLAUDE:-claude}"
-model="${RUN_TICKETS_MODEL:-claude-opus-5-5}"
+codex_bin="${RUN_TICKETS_CODEX:-codex}"
+opencode_bin="${RUN_TICKETS_OPENCODE:-opencode}"
+harness="" model="" claude_limits=""
+settings() { # settings <role> [<prompt-name>]: sets harness, model and claude_limits
+    local found advisor compact_at
+    found="$(python3 -I "$here/agents.py" "$@")" || exit 2
+    { read -r harness; read -r model; read -r advisor; read -r compact_at; } <<<"$found"
+    [ "$model" != - ] || model=""
+    claude_limits=""
+    [ "$advisor" = 1 ] || claude_limits="CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1"
+    [ "$compact_at" = off ] || claude_limits="$claude_limits CLAUDE_CODE_AUTO_COMPACT_WINDOW=$compact_at"
+}
 
 tool="${RUN_TICKETS_TOOL:-}"
 if [ -z "$tool" ]; then
@@ -65,39 +91,75 @@ case "$tool" in rex | tmux | plain) ;; *) echo "agent: unknown tool \"$tool\" (r
 
 first_block() { python3 -I -c 'import json,sys; print(json.load(sys.stdin)["block_ids"][0])'; }
 
+run_headless() { # run_headless <key> <session or empty> <text> <label>: becomes the harness
+    local key=$1 session=$2 text=$3 label=$4 pick=""
+    [ -z "$model" ] || pick="-m $model"
+    cd "$(cat "$out/$key.dir")"
+    # shellcheck disable=SC2086
+    case "$harness:${session:+resume}" in
+    claude:) exec nohup env $claude_limits "$claude_bin" -p --model "$model" ${RUN_TICKETS_FLAGS:-} --session-id "$key" -n "$label" "$text" ;;
+    claude:resume) exec nohup env $claude_limits "$claude_bin" -p --model "$model" ${RUN_TICKETS_FLAGS:-} --resume "$session" "$text" ;;
+    codex:) exec nohup "$codex_bin" exec --json $pick ${RUN_TICKETS_CODEX_FLAGS:-} "$text" ;;
+    codex:resume) exec nohup "$codex_bin" exec resume --json $pick ${RUN_TICKETS_CODEX_FLAGS:-} "$session" "$text" ;;
+    opencode:) exec nohup "$opencode_bin" run --format json $pick ${RUN_TICKETS_OPENCODE_FLAGS:-} --title "$label" "$text" ;;
+    opencode:resume) exec nohup "$opencode_bin" run --format json $pick ${RUN_TICKETS_OPENCODE_FLAGS:-} -s "$session" "$text" ;;
+    esac
+}
+
+session_of() { # session_of <key>: the harness's own id of the session, exit 1 when its log has none
+    case "$harness" in
+    claude) echo "$1" ;;
+    *)
+        python3 -I -c '
+import json, sys
+for line in open(sys.argv[1], errors="replace"):
+    try:
+        event = json.loads(line)
+    except ValueError:
+        continue
+    if isinstance(event, dict) and isinstance(event.get(sys.argv[2]), str):
+        print(event[sys.argv[2]])
+        sys.exit(0)
+sys.exit(1)' "$out/$1.log" "$([ "$harness" = codex ] && echo thread_id || echo sessionID)"
+        ;;
+    esac
+}
+
 open_agent() { # open_agent <label> <dir> <prompt file> <beside or empty>
-    local label=$1 dir=$2 prompt=$3 beside=$4 sid pane
+    local label=$1 dir=$2 prompt=$3 beside=$4 key pane mode=$tool
+    [ "$harness" = claude ] || mode=plain
+    case "$beside" in "$mode":*) ;; *) beside="" ;; esac
     # shellcheck disable=SC2016
-    local runner='exec "$1" --model "$2" $4 -n "$5" "$(cat "$3")"'
-    case "$tool" in
+    local runner='exec env $6 "$1" --model "$2" $4 -n "$5" "$(cat "$3")"'
+    case "$mode" in
     rex)
         if [ -n "$beside" ]; then
             rex split -s "$REX_SESSION" -b "${beside#rex:}" --split=right --label "$label" --focus=false -c "$dir" --keep-open --json \
-                -- bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label" | first_block | sed 's/^/rex:/'
+                -- bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label" "$claude_limits" | first_block | sed 's/^/rex:/'
         else
             rex window new -s "$REX_SESSION" "$label" -c "$dir" --keep-open --focus=false --json \
-                -- bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label" | first_block | sed 's/^/rex:/'
+                -- bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label" "$claude_limits" | first_block | sed 's/^/rex:/'
         fi
         ;;
     tmux)
         if [ -n "$beside" ]; then
             pane="$(tmux split-window -d -h -t "${beside#tmux:}" -c "$dir" -P -F '#{pane_id}' \
-                bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label")"
+                bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label" "$claude_limits")"
         else
             pane="$(tmux new-window -d -n "$label" -c "$dir" -P -F '#{pane_id}' \
-                bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label")"
+                bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label" "$claude_limits")"
         fi
         echo "tmux:$pane"
         ;;
     plain)
-        sid="$(python3 -I -c 'import uuid; print(uuid.uuid4())')"
-        # shellcheck disable=SC2086
-        (cd "$dir" && exec nohup "$claude_bin" -p --model "$model" ${RUN_TICKETS_FLAGS:-} --session-id "$sid" -n "$label" "$(cat "$prompt")") \
-            >"$out/$sid.log" 2>&1 </dev/null &
-        save_pid "$sid" $!
-        printf '%s\n' "$dir" >"$out/$sid.dir"
-        echo "agent: $label runs headless, follow it with: tail -f $out/$sid.log" >&2
-        echo "plain:$sid"
+        key="$(python3 -I -c 'import uuid; print(uuid.uuid4())')"
+        printf '%s\n' "$dir" >"$out/$key.dir"
+        printf '%s\n' "$model" >"$out/$key.model"
+        printf '%s\n' "$harness" >"$out/$key.harness"
+        (run_headless "$key" "" "$(cat "$prompt")" "$label") >"$out/$key.log" 2>&1 </dev/null &
+        save_pid "$key" $!
+        echo "agent: $label runs headless on $harness, follow it with: tail -f $out/$key.log" >&2
+        echo "plain:$key"
         ;;
     esac
 }
@@ -181,7 +243,7 @@ close_agent() {
 }
 
 tell_agent() { # tell_agent <handle> <message>
-    local h=$1 msg=$2 sid dir
+    local h=$1 msg=$2 key session
     case "$h" in
     rex:*)
         rex send -s "$REX_SESSION" -b "${h#rex:}" "$msg"
@@ -192,12 +254,21 @@ tell_agent() { # tell_agent <handle> <message>
         tmux send-keys -t "${h#tmux:}" Enter
         ;;
     plain:*)
-        sid="${h#plain:}"
-        dir="$(cat "$out/$sid.dir")"
-        # shellcheck disable=SC2086
-        (cd "$dir" && exec nohup "$claude_bin" -p --model "$model" ${RUN_TICKETS_FLAGS:-} --resume "$sid" "$msg") \
-            >>"$out/$sid.log" 2>&1 </dev/null &
-        save_pid "$sid" $!
+        key="${h#plain:}"
+        settings orchestrator
+        if [ -f "$out/$key.harness" ]; then
+            harness="$(cat "$out/$key.harness")"
+            model="$(cat "$out/$key.model")"
+        else
+            harness=claude
+            model="${RUN_TICKETS_MODEL:-claude-opus-5-5}"
+        fi
+        session="$(session_of "$key")" || {
+            echo "agent: the $harness agent never gave a session id (its start failed, see $out/$key.log), nothing sent; start a new one with RUN_TICKETS_NOTE" >&2
+            exit 3
+        }
+        (run_headless "$key" "$session" "$msg" "") >>"$out/$key.log" 2>&1 </dev/null &
+        save_pid "$key" $!
         ;;
     esac
 }
@@ -227,6 +298,9 @@ for k in ("ID", "ISSUE", "BRANCH", "SIM", "DEVICE", "REFS"):
 if os.environ.get("NOTE"):
     s += "\nYou are taking over from an agent that is gone. " + os.environ["NOTE"] + "\n"
 open(sys.argv[2], "w").write(s)' "$src" "$rendered"
+    settings "$role" "$prompt"
+    case "$harness" in codex) bin=$codex_bin ;; opencode) bin=$opencode_bin ;; *) bin=$claude_bin ;; esac
+    command -v "$bin" >/dev/null 2>&1 || { echo "agent: $harness is not installed (no \"$bin\" on the PATH)" >&2; exit 2; }
     handle="$(open_agent "$id $role" "$wt" "$rendered" "$beside")"
     [ -n "$handle" ] || exit 1
     remember "$handle"
