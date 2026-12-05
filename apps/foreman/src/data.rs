@@ -354,7 +354,7 @@ impl Project {
         self.in_handles = fs::read_to_string(self.state_dir.join("loop-handles.json"))
             .ok()
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .and_then(|v| v.as_object().map(|o| o.values().filter_map(|e| e.get("vk").and_then(|x| x.as_str()).map(str::to_string)).collect()))
+            .and_then(|v| v.as_object().map(|o| o.values().filter_map(|e| e.get("tid").and_then(|x| x.as_str()).map(str::to_string)).collect()))
             .unwrap_or_default();
         self.config = None;
         self.editable = false;
@@ -467,6 +467,19 @@ mod tests {
 
     fn lines(s: &str) -> Vec<String> {
         s.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()
+    }
+
+    #[test]
+    fn the_tickets_the_driver_holds_come_from_its_handles_file() {
+        let dir = std::env::temp_dir().join(format!("foreman-test-{}-handles", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("loop.log"), "09:00:00 started TK-2 #12 on feat/x (plain:1)\n").unwrap();
+        fs::write(dir.join("loop-handles.json"), r#"{"feat/x": {"tid": "TK-2", "issue": "12", "impl": "plain:1", "review": ""}, "feat/y": {"issue": "13"}}"#).unwrap();
+        let mut p = Project { name: "demo".into(), state_dir: dir.clone(), ..Default::default() };
+        p.refresh();
+        assert_eq!(p.in_handles, vec!["TK-2".to_string()]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
