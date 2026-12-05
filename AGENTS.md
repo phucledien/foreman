@@ -23,8 +23,8 @@ Everything you need is in this file and the files it names. Run each command fro
 | Merge | `bash scripts/pr-merge.sh --wait <number>` | The only way to merge: squash, pinned to the head it checked. `--dry-run` only reports. |
 | Guard | `scripts/agent-guard.sh` | Claude Code runs it before every Bash call. It blocks a bare `gh pr merge`, a push to `main` and a commit on `main`. |
 | Git hooks | `git config core.hooksPath .githooks` | Once per clone. `.githooks/pre-commit` refuses a commit on `main`; `.githooks/pre-push` refuses a push to `main` and a push that adds a secret. They bind every tool and person, not only Claude Code. |
-| Ticket loop | `.claude/skills/run-tickets/SKILL.md` | The orchestrator playbook: Ready tickets, one worktree and implementer each, a fresh reviewer, three rounds, then merge or the owner. `python3 .claude/skills/run-tickets/loop.py` drives it. |
-| Script tests | `bash scripts/test-<name>.sh`, `bash .claude/skills/run-tickets/test-<name>.sh` | One per script. Each exits 0 when green. |
+| Ticket loop | `.agents/skills/run-tickets/SKILL.md` | The orchestrator playbook: Ready tickets, one worktree and implementer each, a fresh reviewer, three rounds, then merge or the owner. `python3 .agents/skills/run-tickets/loop.py` drives it. |
+| Script tests | `bash scripts/test-<name>.sh`, `bash .agents/skills/run-tickets/test-<name>.sh` | One per script. Each exits 0 when green. |
 
 CI is deferred until a ticket adds `.github/workflows/ci.yml`: nothing reports the `pr-shape` and `ci / test` checks yet, so `pr-merge.sh` runs the checks itself. For a PR that changes code it checks out the PR head in a throwaway worktree, runs `bash scripts/check.sh --all` there, and merges only when that exits 0. It turns itself off the day `ci.yml` is on `main`. Two merges stay with the owner: a PR that changes `scripts/`, `.github/` or `.githooks/` (the script refuses it without `--allow-ci-change=<sha>` from the owner's review) and a spec PR under `docs/specs/` (merging it is the approval; never merge a spec PR). A docs-only PR owes no checks and merges through `pr-merge.sh` as usual.
 
@@ -32,7 +32,7 @@ CI is deferred until a ticket adds `.github/workflows/ci.yml`: nothing reports t
 
 1. Pick a ticket in **Ready** on the board (`bash scripts/board.sh list`). Move it: `bash scripts/board.sh set <issue> "In progress"`.
 2. Read its spec in `docs/specs/` and the design files it cites in `docs/design/`.
-3. Work in a worktree on branch `<type>/<short-slug>` from `main` (`.claude/skills/ship-pr/SKILL.md`). Never commit on `main`.
+3. Work in a worktree on branch `<type>/<short-slug>` from `main` (`.agents/skills/ship-pr/SKILL.md`). Never commit on `main`.
 4. Build the change with its tests. Report only an exit code you saw.
 5. Write the proof file `docs/verification/<slug>.md`: a green run and a negative control.
 6. Open the PR from the template, with `Closes #<issue>` in the body.

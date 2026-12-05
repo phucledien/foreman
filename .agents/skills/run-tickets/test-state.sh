@@ -1,7 +1,7 @@
 #!/bin/bash
 # test-state.sh - state.sh against canned PR comment lists. No network.
 #
-#   bash .claude/skills/run-tickets/test-state.sh
+#   bash .agents/skills/run-tickets/test-state.sh
 #
 # Exit 0 when every case passes.
 set -euo pipefail

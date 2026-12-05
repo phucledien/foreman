@@ -1,9 +1,9 @@
 """loop.py - the ticket loop driver for the run-tickets skill.
 
-    python3 .claude/skills/run-tickets/loop.py          run passes until no branch is in flight
-    python3 .claude/skills/run-tickets/loop.py --once   run one pass and exit
-    python3 .claude/skills/run-tickets/loop.py --sweep  close the agents of finished tickets and exit
-    python3 .claude/skills/run-tickets/loop.py --help
+    python3 .agents/skills/run-tickets/loop.py          run passes until no branch is in flight
+    python3 .agents/skills/run-tickets/loop.py --once   run one pass and exit
+    python3 .agents/skills/run-tickets/loop.py --sweep  close the agents of finished tickets and exit
+    python3 .agents/skills/run-tickets/loop.py --help
 
 Run it from the main checkout; it finds the repo root from its own path. Each pass reads
 every branch it started (state.sh), starts reviewers, passes rounds on through agent.sh,

@@ -2,7 +2,7 @@
 # test-wait.sh - wait.sh against a stub state.sh that reads its answer from a file.
 # No network.
 #
-#   bash .claude/skills/run-tickets/test-wait.sh
+#   bash .agents/skills/run-tickets/test-wait.sh
 #
 # Exit 0 when every case passes.
 set -euo pipefail

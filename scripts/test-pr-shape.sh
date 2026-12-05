@@ -450,7 +450,7 @@ for bp in apps/ios/App.swift project.yml apps/mac/Info.plist packages/CoreKit/Pa
     expect "behavior path $bp without proof: exit 1" [ "$rc" -eq 1 ]
     expect "behavior path $bp without proof: proof fails" has bp "FAIL  proof"
 done
-for dp in README.md docs/STATES.md docs/note.txt docs/images/shot.png docs/design/a.html docs/images/a.svg docs/data.csv .github/pull_request_template.md .claude/skills/x/SKILL.md .claude/memory/a.md apps/README.md docs/verification/x/shot.png .kit.toml CHANGELOG.md; do
+for dp in README.md docs/STATES.md docs/note.txt docs/images/shot.png docs/design/a.html docs/images/a.svg docs/data.csv .github/pull_request_template.md .agents/skills/x/SKILL.md .claude/memory/a.md apps/README.md docs/verification/x/shot.png .kit.toml CHANGELOG.md; do
     new_repo
     mkdir -p "$R/$(dirname "$dp")"
     printf 'changed\n' >"$R/$dp"

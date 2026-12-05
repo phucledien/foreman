@@ -7,7 +7,13 @@ use toml_edit::{DocumentMut, Item, Table, value};
 
 pub const HARNESSES: [&str; 3] = ["claude", "codex", "opencode"];
 pub const ROLES: [&str; 3] = ["orchestrator", "implementer", "reviewer"];
-pub const SKILL: &str = ".claude/skills/run-tickets";
+pub const SKILL: &str = ".agents/skills/run-tickets";
+pub const OLD_SKILL: &str = ".claude/skills/run-tickets";
+
+pub fn skill_dir(repo: &Path) -> PathBuf {
+    let new = repo.join(SKILL);
+    if new.exists() || !repo.join(OLD_SKILL).exists() { new } else { repo.join(OLD_SKILL) }
+}
 pub const NEW_FILE: &str = "# Which harness and model each role of the ticket loop runs on.\n# harness is claude, codex or opencode. Leave model out for the harness's default.\n";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -363,7 +369,7 @@ impl Project {
         self.config_note = match &self.repo {
             None => "no repo found for this state folder, so its config is not shown".into(),
             Some(repo) => {
-                let skill = repo.join(SKILL);
+                let skill = skill_dir(repo);
                 self.editable = skill.join("agents.py").exists();
                 self.config_mine = own.as_ref().is_some_and(|o| o.exists());
                 let path = own.filter(|_| self.config_mine).unwrap_or_else(|| skill.join("agents.toml"));
@@ -447,7 +453,7 @@ impl Project {
             return Err("this repo's loop does not read an agents.toml".into());
         }
         let path = self.own_config().ok_or("no folder to keep your config in")?;
-        let seed = fs::read_to_string(&path).or_else(|_| fs::read_to_string(repo.join(SKILL).join("agents.toml")));
+        let seed = fs::read_to_string(&path).or_else(|_| fs::read_to_string(skill_dir(repo).join("agents.toml")));
         let new = match seed {
             Ok(old) => apply_config(&old, cfg)?,
             Err(_) => new_file(cfg)?,
@@ -479,6 +485,26 @@ mod tests {
         let mut p = Project { name: "demo".into(), state_dir: dir.clone(), ..Default::default() };
         p.refresh();
         assert_eq!(p.in_handles, vec!["TK-2".to_string()]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_repo_with_its_skills_in_the_old_folder_is_still_read() {
+        let dir = std::env::temp_dir().join(format!("foreman-test-{}-old", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let skill = dir.join(OLD_SKILL);
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("agents.py"), "").unwrap();
+        fs::write(skill.join("agents.toml"), "[roles.reviewer]\nharness = \"codex\"\n").unwrap();
+        let mut p = Project { name: "demo".into(), repo: Some(dir.clone()), ..Default::default() };
+        p.refresh();
+        assert!(p.editable);
+        assert_eq!(p.config.as_ref().unwrap().roles.iter().find(|r| r.name == "reviewer").unwrap().harness, "codex");
+        fs::create_dir_all(dir.join(SKILL)).unwrap();
+        fs::write(dir.join(SKILL).join("agents.toml"), "[roles.reviewer]\nharness = \"opencode\"\n").unwrap();
+        p.refresh();
+        assert!(!p.editable);
+        assert_eq!(p.config.as_ref().unwrap().roles.iter().find(|r| r.name == "reviewer").unwrap().harness, "opencode");
         let _ = fs::remove_dir_all(&dir);
     }
 
