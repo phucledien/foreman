@@ -86,14 +86,22 @@ skills -> ../.agents/skills
 ```
 Verdict: GREEN (the rename reaches the files under .agents, and all 13 tests pass in the copy)
 
-Command: claude -p 'Do not use any tool. Print the names of every skill listed as available to you in this session whose name contains the word "tickets" or the word "pr", one per line, nothing else.' --model haiku
+Command: claude -p 'Do not use any tool. Print the names of every skill listed as available to you in this session whose name contains the word "tickets" or the word "pr", one per line, If there is none, print NONE.' --model haiku
 Exit: 0
 Output:
 ```text
 run-tickets
 ship-pr
 ```
-Verdict: GREEN (run in this branch's checkout; the same question in an empty folder answered NONE)
+Verdict: GREEN (run in the scratch repo made by the setup steps above, which has the link and no other copy of the skills)
+
+Command: the same, after rm .claude/skills in that scratch repo
+Exit: 0
+Output:
+```text
+NONE
+```
+Verdict: RED, as expected (without the link Claude Code does not find the skills, so the link is what it reads them through)
 
 ## Final green run
 
