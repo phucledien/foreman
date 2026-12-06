@@ -36,7 +36,7 @@ flowchart LR
 | Implementer | A Claude Code agent in the ticket's worktree | Builds the ticket, writes the proof file, opens the PR, answers review rounds. Never merges. |
 | Reviewer | A second Claude Code agent, started only when the PR is ready | Judges the PR on its own, reruns the proof, posts findings. Never edits, never merges. |
 
-Agents run in whatever terminal tool the orchestrator is in: a tab per agent in Rex, a window in tmux, or headless background sessions with a log file each. [`agent.sh`](../.agents/skills/run-tickets/agent.sh) picks. [`agents.toml`](../.agents/skills/run-tickets/agents.toml) names the harness (Claude Code, codex or opencode) and the model of each role; a codex or opencode agent always runs headless.
+Agents run in whatever terminal tool the orchestrator is in: a tab per agent in Rex, a window in tmux, or headless background sessions with a log file each. [`agent.sh`](../.agents/skills/run-tickets/agent.sh) picks. [`agents.toml`](../.agents/skills/run-tickets/agents.toml) names the harness (Claude Code, codex or opencode) and the model of each role. A codex or opencode agent always runs in the background; in Rex or tmux it also gets a labelled tab or pane that tails its log, so the owner can watch it without the tab taking typing.
 
 ## The life of a ticket
 

@@ -13,8 +13,10 @@
 # Permission flags are not kept here: they are the owner's choice for a run, in
 # RUN_TICKETS_FLAGS (claude), RUN_TICKETS_CODEX_FLAGS and RUN_TICKETS_OPENCODE_FLAGS.
 #
-# Only a claude agent gets a tab or a pane. A codex or opencode agent runs in the
-# background with a log file, and the Claude Code guard hook does not bind it.
+# A claude agent gets a tab or a pane of its own. A codex or opencode agent runs in
+# the background with a log file and, in rex or tmux, a labelled tab or pane that
+# tails that log; it takes no typing, so a message goes through agent.sh tell. The
+# Claude Code guard hook does not bind a codex or opencode agent.
 
 [roles.orchestrator]
 harness = "claude"

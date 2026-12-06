@@ -34,7 +34,7 @@ Foreman watches a loop and edits who runs each role. It cannot start a loop, sen
 - [x] Harness and model per role (claude, codex, opencode), and the two limits for Claude agents.
 - [x] A save goes to your own copy outside the repo.
 - [ ] The loop reads your copy without a line typed by hand. Done when a loop started from the app uses the saved file and the Config view says which file the running loop reads.
-- [ ] A real codex and a real opencode agent started by the loop. Done when each has run one ticket to a merged PR. Today both are tested with fakes only.
+- [ ] A real codex and a real opencode agent started by the loop. Done when each has run one ticket to a merged PR. Today both are started by `agent.sh` in a Rex tab in a smoke test (`docs/verification/open-tab-codex-opencode.md`); the loop has not run either to a merged PR.
 - [ ] Most agents at once, review rounds before a person, and what counts as a one-way door, as settings. Done when they are rows in Config and the driver obeys them.
 
 ## 3. What the main session stands on
