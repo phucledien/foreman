@@ -1,0 +1,13 @@
+foreman commit: a33e916600947cd18e8bc96a9901476812ea10c7
+launcher:
+#!/bin/bash
+unset RUN_TICKETS_STATE_DIR RUN_TICKETS_CONFIG RUN_TICKETS_CODEX_FLAGS RUN_TICKETS_OPENCODE_FLAGS RUN_TICKETS_MAX_ACTIVE BOARD_JSON
+export BOARD_OWNER=phucledien BOARD_OWNER_KIND=users BOARD_NUMBER=5
+export FOREMAN_BOARD_REPO=phucledien/foreman-live-test
+export RUN_TICKETS_FLAGS=--dangerously-skip-permissions
+export REX_SESSION=session:01a2470a-e176-7e29-9c0c-33ecc8ce3d7f
+cd /Users/thohong/Projects/ticket-loop/apps/foreman
+exec ./target/release/foreman --state-root /var/folders/4d/v0l0kswj3275f4kcb5ybpbv80000gp/T/fl-root --projects /Users/thohong/Projects
+
+config copy: /Users/thohong/.config/foreman/foreman-live-test/agents.toml
+kit default model: claude-opus-5-5; copy model: claude-sonnet-5-5

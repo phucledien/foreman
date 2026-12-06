@@ -1,0 +1,63 @@
+# 2026-12-06T10:25:10.865Z
+ foreman   foreman-live-test ●1
+ ⠿ Needs you (1)                                                                 checked against GitHub │ ⠿ foreman-live-test              phucledien/foreman-live-test
+ FL-01   #4     waits for your merge  17:22:27 AGENTS.md                                                │ ○ no driver running for this repo
+                                                                                                        │
+                                                                                                        │ 1 merged in this log   3 tickets seen
+ ⠿ In flight (1)                                                           tickets the driver holds now │
+ FL-03   #5     review round 1        17:18:21 feat/add-goodbye-app                                     │ Last lines of the log
+                                                                                                        │ 17:14:09 started FL-01 #1 on docs/add-glossary-section-agents
+                                                                                                        │ 17:14:12 started FL-02 #2 on feat/hello-sh-takes-shout (rex:bl
+                                                                                                        │ 17:14:14 started FL-03 #3 on feat/add-goodbye-app (rex:block:0
+                                                                                                        │ 17:18:17 FL-01 review 1 (pr 4)
+                                                                                                        │ 17:18:19 FL-02 review 1 (pr 6)
+                                                                                                        │ 17:18:21 FL-03 review 1 (pr 5)
+                                                                                                        │ 17:22:27 OWNER MERGE FL-01 pr 4 (AGENTS.md)
+                                                                                                        │ 17:23:54 MERGED FL-02 pr 6
+                                                                                                        │ 17:23:59 closed FL-02 tabs
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+ 1 Overview  2 Tickets  3 Log  4 Config   tab closed

@@ -1,0 +1,34 @@
+ foreman   foreman  slate ●6
+ ⠿ Needs you (0)                                   checked against GitHub │ ⠿ foreman                phucledien/foreman
+ Nothing waits on you.                                                    │ ● driver running (pid 2243)
+                                                                          │
+                                                                          │ 2 merged in this log   10 tickets seen
+ ⠿ In flight (2)                             tickets the driver holds now │
+ TK-4           implementing          13:48:49 feat/live-run-beside-rea   │ Last lines of the log
+ TK-8           implementing          13:48:51 fix/tie-tmux-handle-serv   │ 12:43:15 TK-2 review 2 (pr 32)
+                                                                          │ 12:47:19 TK-2 respond 2 (pr 32)
+                                                                          │ 12:55:27 TK-2 review 3 (pr 32)
+                                                                          │ 12:59:32 NEED HUMAN TK-2 pr 32: escalate
+                                                                          │ 12:59:34 WAIT TK-11: it touches apps/foreman
+                                                                          │ 12:59:37 started TK-12 #33 on chore/give-rev
+                                                                          │ 13:03:40 TK-12 review 1 (pr 34)
+                                                                          │ 13:07:45 closed TK-2 tabs
+                                                                          │ 13:07:45 removed TK-2 worktree and branch fe
+                                                                          │ 13:07:47 TK-12 respond 1 (pr 34)
+                                                                          │ 13:07:51 started TK-11 #31 on fix/show-settl
+                                                                          │ 13:11:53 TK-12 review 2 (pr 34)
+                                                                          │ 13:11:54 TK-11 wait-impl (pr -)
+                                                                          │ 13:15:58 TK-12 respond 2 (pr 34)
+                                                                          │ 13:16:00 TK-11 review 1 (pr 36)
+                                                                          │ 13:20:03 TK-12 review 3 (pr 34)
+                                                                          │ 13:24:18 MERGED TK-12 pr 34
+                                                                          │ 13:24:22 closed TK-12 tabs
+                                                                          │ 13:24:23 TK-11 respond 1 (pr 36)
+                                                                          │ 13:32:29 TK-11 review 2 (pr 36)
+                                                                          │ 13:40:40 MERGED TK-11 pr 36
+                                                                          │ 13:40:44 closed TK-11 tabs
+                                                                          │ 13:47:52 started TK-4 #22 on feat/live-run-b
+                                                                          │ 13:47:54 started TK-8 #26 on fix/tie-tmux-ha
+                                                                          │ 13:48:49 TK-4 wait-impl (pr -)
+                                                                          │ 13:48:51 TK-8 wait-impl (pr -)
+ 1 Overview  2 Tickets  3 Log  4 Config   a driver runs for this repo (pid 2243)

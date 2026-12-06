@@ -1,0 +1,25 @@
+# 2026-12-06T10:13:26.233Z
+ foreman   foreman-live-test
+ ⠿ Config: who runs each role                      ~/Projects/foreman-live-test
+
+ role            harness     model
+ orchestrator    claude      claude-sonnet-5-5
+ implementer     claude      claude-sonnet-5-5
+ reviewer        claude      claude-sonnet-5-5
+
+ Claude agents
+ advisor                     off
+ context summarized at       200000
+
+ space next harness, or on and off · e type a model or a size · s save · u drop
+changes
+
+ On screen: your own file, ~/.config/foreman/foreman-live-test/agents.toml
+ The loop reads it only when the orchestrator is started in a shell that has:
+   export
+RUN_TICKETS_CONFIG="$HOME/.config/foreman/foreman-live-test/agents.toml"
+ It is a copy: later changes to the repo's agents.toml do not reach it. Delete
+it to go back to the repo's file.
+
+
+ 1 Overview  2 Tickets  3 Log  4 Config   h/l view · j/k move · tab project · S

@@ -1,0 +1,34 @@
+ foreman   foreman  slate ●6
+ ⠿ Config: who runs each role                                                                        ~/Projects/foreman
+
+ which file this driver reads is not known
+
+ role            harness     model
+ orchestrator    claude      claude-opus-5-5
+ implementer     opencode    opencode/deepseek-v4.1-flash-free
+ reviewer        codex       gpt-6.2-sol
+ spec-drafter    claude      claude-opus-5-5
+
+ Claude agents
+ advisor                     off
+ context summarized at       200000
+
+ space next harness, or on and off · e type a model or a size · s save · u drop changes
+
+ On screen: your own file, ~/.config/foreman/foreman/agents.toml
+ The loop reads it only when the orchestrator is started in a shell that has:
+   export RUN_TICKETS_CONFIG="$HOME/.config/foreman/foreman/agents.toml"
+ It is a copy: later changes to the repo's agents.toml do not reach it. Delete it to go back to the repo's file.
+
+
+
+
+
+
+
+
+
+
+
+
+ 1 Overview  2 Tickets  3 Log  4 Config   h/l view · j/k move · tab project · S start · X stop · r read again · ? keys ·
