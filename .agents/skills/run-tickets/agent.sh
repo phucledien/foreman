@@ -29,6 +29,8 @@
 # The tool is RUN_TICKETS_TOOL when set, else found from the environment:
 #   rex    REX_SESSION is set. A tab per agent ("<id> <role>"), --beside is a split.
 #   tmux   TMUX is set. A window per agent, --beside is a split of that pane.
+#          A tmux handle is resolved on the current tmux server, so several tmux
+#          servers with reused pane ids are not supported yet.
 #   plain  anything else, any terminal or none. No panes: the agent runs headless
 #          (claude -p) in the background, its output goes to a log file, and tell
 #          resumes its session. Follow it with: tail -f <log> (the path is printed).

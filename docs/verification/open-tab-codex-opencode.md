@@ -134,7 +134,7 @@ Broke: `close_pane` in `.agents/skills/run-tickets/agent.sh` ran `tmux kill-pane
 
 ## Review round 2: stale panes, retryable close, reused handles
 
-`--beside` now fails the start when its pane is gone or on another tmux server, for codex, opencode and Claude. Close takes a failed tmux pane listing or a failed Rex block lookup as "try again" (exit 1, record kept), not as gone. A native Claude `tmux:%N` handle is routed to the server that started it, preferring the current server when two servers issued the same id. A Claude split beside a Claude agent keeps its old presentation; only a codex or opencode split gets the label and border.
+`--beside` now fails the start when its pane is gone or on another tmux server, for codex, opencode and Claude. Close takes a failed tmux pane listing or a failed Rex block lookup as "try again" (exit 1, record kept), not as gone. A native Claude `tmux:%N` handle is resolved on the current tmux server first. What was verified is only the case the test covers: two private servers each gave a Claude agent the same `tmux:%N`, and `busy` and `close` were run with each server as the current one; each saw its own agent as live and closed only its own pane. Several tmux servers with reused pane ids are not supported in general yet (for example a command run from a server that did not start the agent); a follow-up ticket ties every tmux handle to the server that made it. A Claude split beside a Claude agent keeps its old presentation; only a codex or opencode split gets the label and border.
 
 Command: bash .agents/skills/run-tickets/test-agent.sh
 Exit: 0
