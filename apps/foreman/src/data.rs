@@ -62,9 +62,15 @@ impl Ticket {
             Some(self.pr.clone())
         } else if !self.issue.is_empty() {
             Some(format!("i{}", self.issue))
+        } else if self.only_waits() {
+            Some(self.id.clone())
         } else {
             None
         }
+    }
+
+    pub fn only_waits(&self) -> bool {
+        !self.history.is_empty() && self.history.iter().all(|l| l.split_whitespace().nth(1) == Some("WAIT"))
     }
 
     pub fn needs_owner(&self) -> bool {
@@ -405,14 +411,17 @@ impl Project {
         self.driver_pid = self.repo.as_deref().and_then(driver_for);
     }
 
-    pub fn check_open(slug: &str, keys: &[String]) -> HashMap<String, String> {
+    pub fn check_open(sys: &dyn crate::session::Sys, slug: &str, keys: &[String]) -> HashMap<String, String> {
         let mut found = HashMap::new();
         for key in keys {
-            let path = match key.strip_prefix('i') {
-                Some(issue) => format!("repos/{slug}/issues/{issue}"),
-                None => format!("repos/{slug}/pulls/{key}"),
+            let (path, jq) = if let Some(issue) = key.strip_prefix('i') {
+                (format!("repos/{slug}/issues/{issue}"), ".state".to_string())
+            } else if key.chars().all(|c| c.is_ascii_digit()) {
+                (format!("repos/{slug}/pulls/{key}"), "if .merged then \"merged\" else .state end".to_string())
+            } else {
+                (format!("search/issues?q=repo:{slug}+is:issue+in:title+{key}"), format!("[.items[] | select((.title | split(\" \")[0] | rtrimstr(\":\")) == \"{key}\")][0].state // empty"))
             };
-            if let Some(out) = run("gh", &["api", &path, "--jq", "if .merged then \"merged\" else .state end"]) {
+            if let Some(out) = sys.github(&path, &jq).filter(|s| !s.is_empty()) {
                 found.insert(key.clone(), out);
             }
         }
