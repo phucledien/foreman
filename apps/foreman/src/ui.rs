@@ -5,6 +5,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, Paragraph, Wrap};
 
 use crate::data::{Phase, Project, Ticket};
+use crate::session::DriverState;
 use crate::theme::{BG, BORDER, DIM, FOAM, FOCUS, GOLD, HEADER, IRIS, LOVE, MUTED, PANEL, SELECTED, SUBTLE, TEXT};
 use crate::{App, VIEWS};
 
@@ -82,8 +83,14 @@ fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
         let style = if i == app.view { s().fg(BG).bg(FOCUS).add_modifier(Modifier::BOLD) } else { s().fg(DIM) };
         spans.push(Span::styled(format!(" {} {} ", i + 1, v), style));
     }
-    let hint = if app.message.is_empty() { "  h/l view · j/k move · tab project · r read again · ? keys · q quit".to_string() } else { format!("  {}", app.message) };
-    spans.push(Span::styled(hint, s().fg(if app.message.is_empty() { MUTED } else { GOLD })));
+    let (hint, color) = if app.pending_stop {
+        (format!("  stop the loop of {}? y/n", app.current().map(|p| p.name.clone()).unwrap_or_default()), LOVE)
+    } else if app.message.is_empty() {
+        ("  h/l view · j/k move · tab project · S start · X stop · r read again · ? keys · q quit".to_string(), MUTED)
+    } else {
+        (format!("  {}", app.message), GOLD)
+    };
+    spans.push(Span::styled(hint, s().fg(color)));
     f.render_widget(Paragraph::new(Line::from(spans)).style(s().bg(PANEL)), area);
 }
 
@@ -102,12 +109,19 @@ fn ticket_line(t: &Ticket, selected: bool, width: u16) -> Line<'static> {
     if selected { line.style(s().bg(SELECTED)) } else { line }
 }
 
-fn driver_line(p: &Project) -> Line<'static> {
-    match (p.driver_pid, p.done, &p.repo) {
-        (Some(pid), _, _) => Line::from(vec![Span::styled(" ● ", s().fg(FOAM)), Span::styled(format!("driver running (pid {pid})"), s().fg(TEXT))]),
-        (None, true, _) => Line::from(vec![Span::styled(" ○ ", s().fg(DIM)), Span::styled("driver ended: LOOP DONE", s().fg(DIM))]),
-        (None, false, Some(_)) => Line::from(vec![Span::styled(" ○ ", s().fg(GOLD)), Span::styled("no driver running for this repo", s().fg(GOLD))]),
-        (None, false, None) => Line::from(vec![Span::styled(" ? ", s().fg(DIM)), Span::styled("repo not found, driver not checked", s().fg(DIM))]),
+fn driver_line(app: &App, p: &Project) -> Line<'static> {
+    let line = |mark: &'static str, color: Color, text: String| Line::from(vec![Span::styled(mark, s().fg(color)), Span::styled(text, s().fg(color))]);
+    match app.driver_state(p) {
+        DriverState::Starting => line(" ◐ ", GOLD, "orchestrator starting".into()),
+        DriverState::Ours(pid) => line(" ● ", FOAM, format!("orchestrator open, driver pid {pid}")),
+        DriverState::Other(pid) => line(" ● ", FOAM, format!("driver running (pid {pid})")),
+        DriverState::OpenNoDriver => line(" ○ ", GOLD, "orchestrator open, no driver yet".into()),
+        DriverState::OpenDriverEnded => line(" ○ ", DIM, "orchestrator open, driver ended".into()),
+        DriverState::OrchestratorExited => line(" ○ ", DIM, "orchestrator ended, tab left open".into()),
+        DriverState::OpenUnconfirmed => line(" ? ", GOLD, "orchestrator unconfirmed: no reply".into()),
+        DriverState::Ended => line(" ○ ", DIM, "driver ended: LOOP DONE".into()),
+        DriverState::NoDriver => line(" ○ ", GOLD, "no driver running for this repo".into()),
+        DriverState::Unknown => line(" ? ", DIM, "repo not found, driver not checked".into()),
     }
 }
 
@@ -136,7 +150,7 @@ fn draw_overview(f: &mut Frame, app: &App, area: Rect) {
     let body = pane(f, right, &p.name, p.slug.as_deref().unwrap_or(""));
     let merged = p.tickets.iter().filter(|t| t.phase == Phase::Merged).count();
     let mut lines = vec![
-        driver_line(p),
+        driver_line(app, p),
         Line::raw(""),
         Line::from(vec![Span::styled(format!(" {merged}"), s().fg(FOAM).add_modifier(Modifier::BOLD)), Span::styled(" merged in this log   ", s().fg(DIM)), Span::styled(format!("{}", p.tickets.len()), s().fg(TEXT).add_modifier(Modifier::BOLD)), Span::styled(" tickets seen", s().fg(DIM))]),
         Line::raw(""),
@@ -256,6 +270,7 @@ fn draw_help(f: &mut Frame) {
         ("1 2 3 4, h l", "Overview, Tickets, Log, Config"),
         ("tab, p", "next project"),
         ("j k, g G", "move, or scroll the log"),
+        ("S, X", "start a loop, or stop one started here"),
         ("r", "read the files again and ask GitHub"),
         ("space, e", "Config: change the row"),
         ("s, u", "Config: save, or drop the changes"),
