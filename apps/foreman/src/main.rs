@@ -1,18 +1,35 @@
 mod data;
+mod session;
 mod theme;
 mod ui;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
 use data::Project;
+use session::{DriverState, Env, Launch, StartFailure, Sys, Terminal};
 
 pub const VIEWS: [&str; 4] = ["Overview", "Tickets", "Log", "Config"];
+
+pub struct Starting {
+    pub project: String,
+    pub terminal: Terminal,
+    pub pane: Option<String>,
+    pub pane_done: bool,
+    pub pane_err: Option<String>,
+    pub pid: Option<u32>,
+    pub pid_path: PathBuf,
+    pub token: String,
+    pub config_source: String,
+    pub rx: Receiver<session::PaneResult>,
+    pub deadline: Instant,
+}
 
 pub struct App {
     pub projects: Vec<Project>,
@@ -27,6 +44,12 @@ pub struct App {
     pub pr_state: HashMap<String, HashMap<String, String>>,
     asked: HashMap<String, Vec<String>>,
     pub asking: HashMap<String, usize>,
+    pub env: Env,
+    pub sys: Arc<dyn Sys>,
+    pub launch: Option<Launch>,
+    pub start_failed: Option<StartFailure>,
+    pub starting: Option<Starting>,
+    pub pending_stop: bool,
     tx: Sender<(String, HashMap<String, String>)>,
     rx: Receiver<(String, HashMap<String, String>)>,
 }
@@ -35,10 +58,72 @@ pub fn settled(known: Option<&HashMap<String, String>>, t: &data::Ticket) -> boo
     t.github_key().and_then(|k| known.and_then(|m| m.get(&k))).is_some_and(|s| s != "open")
 }
 
+fn shell_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
+}
+
+fn dropped(key: &str) -> bool {
+    key.starts_with("RUN_TICKETS_") || key.starts_with("BOARD_")
+}
+
+pub fn launch_script(pid_path: &Path, orchestrator: &Path, vars: &HashMap<String, String>) -> String {
+    let mut keys: Vec<&String> = vars.keys().collect();
+    keys.sort();
+    let exports: String = keys.iter().map(|k| format!("export {k}={}; ", shell_quote(&vars[*k]))).collect();
+    format!(
+        "for v in $(compgen -e); do case $v in RUN_TICKETS_*|BOARD_*) unset \"$v\";; esac; done; {exports}printf '%s\\n' \"$$\" > {}; exec bash {} /run-tickets",
+        shell_quote(&pid_path.to_string_lossy()),
+        shell_quote(&orchestrator.to_string_lossy())
+    )
+}
+
+fn read_pid(path: &Path) -> Option<u32> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let pid = text.trim().parse().ok()?;
+    let _ = std::fs::remove_file(path);
+    Some(pid)
+}
+
+fn config_source(repo: &Path, p: &Project) -> String {
+    if let Some(own) = p.own_config() && own.exists() {
+        return data::for_eyes(&own);
+    }
+    let kit = data::skill_dir(repo).join("agents.toml");
+    if kit.exists() {
+        return data::for_eyes(&kit);
+    }
+    "built-in defaults".into()
+}
+
 impl App {
     pub fn new(projects: Vec<Project>) -> App {
+        App::with(projects, Env::from_process(), Arc::new(session::RealSys::new()))
+    }
+
+    pub fn with(projects: Vec<Project>, env: Env, sys: Arc<dyn Sys>) -> App {
         let (tx, rx) = channel();
-        App { projects, project: 0, view: 0, row: 0, log_up: 0, help: false, message: String::new(), draft: None, input: None, pr_state: HashMap::new(), asked: HashMap::new(), asking: HashMap::new(), tx, rx }
+        App {
+            projects,
+            project: 0,
+            view: 0,
+            row: 0,
+            log_up: 0,
+            help: false,
+            message: String::new(),
+            draft: None,
+            input: None,
+            pr_state: HashMap::new(),
+            asked: HashMap::new(),
+            asking: HashMap::new(),
+            env,
+            sys,
+            launch: None,
+            start_failed: None,
+            starting: None,
+            pending_stop: false,
+            tx,
+            rx,
+        }
     }
 
     pub fn current(&self) -> Option<&Project> {
@@ -62,6 +147,284 @@ impl App {
 
     pub fn unsaved(&self) -> bool {
         self.draft.is_some() && self.draft != self.current().and_then(|p| p.config.clone())
+    }
+
+    pub fn driver_state(&self, p: &Project) -> DriverState {
+        if self.starting.as_ref().is_some_and(|s| s.project == p.name) {
+            return DriverState::Starting;
+        }
+        if let Some(l) = &self.launch && l.project == p.name {
+            if let Some(pid) = self.ours_driver(l) {
+                return DriverState::Ours(pid);
+            }
+            if let Some(pid) = p.driver_pid {
+                return DriverState::Other(pid);
+            }
+            return if l.ours_seen { DriverState::OpenDriverEnded } else { DriverState::OpenNoDriver };
+        }
+        if let Some(pid) = p.driver_pid {
+            return DriverState::Other(pid);
+        }
+        if p.done {
+            DriverState::Ended
+        } else if p.repo.is_some() {
+            DriverState::NoDriver
+        } else {
+            DriverState::Unknown
+        }
+    }
+
+    pub fn ours_driver(&self, l: &Launch) -> Option<u32> {
+        if self.sys.start_time(l.pid).as_deref() != Some(l.start_time.as_str()) {
+            return None;
+        }
+        for pid in self.sys.loop_pids() {
+            let mut cur = Some(pid);
+            for _ in 0..64 {
+                let Some(at) = cur else { break };
+                if at == l.pid {
+                    return Some(pid);
+                }
+                cur = self.sys.parent(at);
+            }
+        }
+        None
+    }
+
+    pub fn start_loop(&mut self) {
+        if self.view != 0 {
+            self.message = "S starts a loop from the Overview".into();
+            return;
+        }
+        let Some(p) = self.current() else {
+            self.message = "no project to start".into();
+            return;
+        };
+        let name = p.name.clone();
+        if self.starting.as_ref().is_some_and(|s| s.project == name) || self.launch.as_ref().is_some_and(|l| l.project == name) {
+            self.message = "the project is starting or open in this run".into();
+            return;
+        }
+        if let Some(f) = &self.start_failed && f.project == name && f.held {
+            self.message = "start failed: cannot confirm the tab is gone".into();
+            return;
+        }
+        if let Some(pid) = p.driver_pid {
+            self.message = format!("a driver runs for this repo (pid {pid})");
+            return;
+        }
+        if self.unsaved() {
+            self.message = "the config has changes that are not saved: s saves them, u drops them".into();
+            return;
+        }
+        let Some(repo) = p.repo.clone() else {
+            self.message = "no repo found for this project, so no loop can start".into();
+            return;
+        };
+        let orch = data::skill_dir(&repo).join("orchestrator.sh");
+        if !orch.exists() {
+            self.message = "no orchestrator.sh in this repo, so no loop can start".into();
+            return;
+        }
+        let Some(terminal) = self.sys.find_terminal(&self.env) else {
+            self.message = "no Rex and no tmux, so there is no tab to open".into();
+            return;
+        };
+        if self.env.board_owner.is_empty() || self.env.board_owner == "your-login" {
+            self.message = "the board is not set: BOARD_OWNER is empty or your-login".into();
+            return;
+        }
+        let Some(slug) = p.slug.clone() else {
+            self.message = "no GitHub repo known for this project, so it is not the board's repo".into();
+            return;
+        };
+        if slug != self.env.board_repo {
+            self.message = format!("{slug} is not the board's repo (FOREMAN_BOARD_REPO)");
+            return;
+        }
+        let token = session::token();
+        let pid_path = self.env.tmpdir.join("foreman").join(format!("{token}.pid"));
+        if let Some(dir) = pid_path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let vars = self.loop_vars(p, &terminal);
+        let script = launch_script(&pid_path, &orch, &vars);
+        let config_source = config_source(&repo, p);
+        let child_env = self.child_env(&vars);
+        let name_for_tab = format!("{name} orchestrator");
+        let rx = match self.sys.open_tab(&terminal, &name_for_tab, &repo, &script, &child_env, &token) {
+            Ok(rx) => rx,
+            Err(e) => {
+                self.start_failed = Some(StartFailure { project: name, held: false });
+                self.message = format!("start failed: {e}");
+                return;
+            }
+        };
+        self.start_failed = None;
+        self.starting = Some(Starting {
+            project: name,
+            terminal,
+            pane: None,
+            pane_done: false,
+            pane_err: None,
+            pid: None,
+            pid_path,
+            token,
+            config_source,
+            rx,
+            deadline: Instant::now() + Duration::from_millis(self.sys.handoff_ms()),
+        });
+        self.message = "orchestrator starting".into();
+    }
+
+    pub fn poll_start(&mut self) {
+        let sys = self.sys.clone();
+        let Some(s) = self.starting.as_mut() else { return };
+        if !s.pane_done {
+            match s.rx.try_recv() {
+                Ok(Ok(Some(id))) => {
+                    s.pane = Some(id);
+                    s.pane_done = true;
+                }
+                Ok(Ok(None)) => s.pane_done = true,
+                Ok(Err(e)) => {
+                    s.pane_err = Some(e);
+                    s.pane_done = true;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => s.pane_done = true,
+            }
+        }
+        if s.pid.is_none() {
+            s.pid = read_pid(&s.pid_path);
+        }
+        let ready = s.pane_done && (s.pid.is_some() || s.pane.is_none());
+        if !ready && Instant::now() < s.deadline {
+            return;
+        }
+        let s = self.starting.take().unwrap();
+        if let (Some(pid), Some(pane)) = (s.pid, s.pane.clone()) {
+            let start_time = sys.start_time(pid).unwrap_or_default();
+            self.launch = Some(Launch {
+                project: s.project.clone(),
+                terminal: s.terminal,
+                pane,
+                pid,
+                start_time,
+                config_source: s.config_source,
+                ours_seen: false,
+            });
+            self.message = format!("started the loop for {}", s.project);
+            return;
+        }
+        let _ = std::fs::remove_file(&s.pid_path);
+        let held = match (s.pane_done, &s.pane, &s.pane_err) {
+            (true, _, Some(_)) => false,
+            (true, Some(id), None) => sys.close_pane(&s.terminal, id).is_err() || sys.pane_exists(&s.terminal, id),
+            _ => true,
+        };
+        self.start_failed = Some(StartFailure { project: s.project.clone(), held });
+        self.message = match (held, s.pane_err) {
+            (true, _) => "start failed: cannot confirm the tab is gone".into(),
+            (false, Some(e)) => format!("start failed: {e}"),
+            (false, None) => "start failed: no pid within 10 s, the tab is closed".into(),
+        };
+    }
+
+    pub fn start_and_wait(&mut self) {
+        self.start_loop();
+        while self.starting.is_some() {
+            self.poll_start();
+            if self.starting.is_some() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+
+    pub fn stop_requested(&mut self) {
+        if self.view != 0 {
+            self.message = "X stops a loop from the Overview".into();
+            return;
+        }
+        let Some(p) = self.current() else {
+            self.message = "no project to stop".into();
+            return;
+        };
+        let name = p.name.clone();
+        let Some(l) = &self.launch else {
+            self.message = "cannot confirm the tab this app started: nothing stopped".into();
+            return;
+        };
+        if l.project != name {
+            self.message = "cannot confirm the tab this app started: nothing stopped".into();
+            return;
+        }
+        self.pending_stop = true;
+    }
+
+    pub fn stop_confirmed(&mut self) {
+        self.pending_stop = false;
+        let Some(l) = self.launch.clone() else {
+            self.message = "cannot confirm the tab this app started: nothing stopped".into();
+            return;
+        };
+        let pid_ok = self.sys.start_time(l.pid).as_deref() == Some(l.start_time.as_str());
+        let in_pane = match &l.terminal {
+            Terminal::Rex { .. } => self.sys.pane_exists(&l.terminal, &l.pane),
+            Terminal::Tmux => self.sys.pane_pid(&l.terminal, &l.pane) == Some(l.pid),
+        };
+        if !pid_ok || !in_pane {
+            self.message = "cannot confirm the tab this app started: nothing stopped".into();
+            return;
+        }
+        let noted = self.ours_driver(&l).map(|pid| (pid, self.sys.start_time(pid)));
+        if let Err(e) = self.sys.close_pane(&l.terminal, &l.pane) {
+            self.message = format!("could not close the tab: {e}");
+            return;
+        }
+        if let Some((pid, Some(started))) = noted {
+            let deadline = Instant::now() + Duration::from_millis(self.sys.stop_ms());
+            loop {
+                if self.sys.start_time(pid).as_deref() != Some(started.as_str()) {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    self.launch = None;
+                    self.message = format!("driver pid {pid} still runs: stop it from a terminal");
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            self.launch = None;
+            self.message = "tab closed".into();
+            return;
+        }
+        self.launch = None;
+        self.message = "tab closed; no driver of ours was seen".into();
+    }
+
+    fn loop_vars(&self, p: &Project, terminal: &Terminal) -> HashMap<String, String> {
+        let mut vars = HashMap::new();
+        vars.insert("RUN_TICKETS_STATE_DIR".into(), p.state_dir.to_string_lossy().into());
+        if let Some(own) = p.own_config() && own.exists() {
+            vars.insert("RUN_TICKETS_CONFIG".into(), own.to_string_lossy().into());
+        }
+        for (key, value) in [("RUN_TICKETS_FLAGS", &self.env.run_tickets_flags), ("BOARD_OWNER", &self.env.board_owner), ("BOARD_OWNER_KIND", &self.env.board_owner_kind), ("BOARD_NUMBER", &self.env.board_number)] {
+            if !value.is_empty() {
+                vars.insert(key.into(), value.clone());
+            }
+        }
+        if let Terminal::Rex { session } = terminal {
+            vars.insert("REX_SESSION".into(), session.clone());
+        }
+        vars
+    }
+
+    fn child_env(&self, vars: &HashMap<String, String>) -> HashMap<String, String> {
+        let mut env: HashMap<String, String> = self.env.parent.iter().filter(|(k, _)| !dropped(k)).map(|(k, v)| (k.clone(), v.clone())).collect();
+        env.insert("TMPDIR".into(), self.env.tmpdir.to_string_lossy().into());
+        env.extend(vars.iter().map(|(k, v)| (k.clone(), v.clone())));
+        env
     }
 
     fn on_input(&mut self, key: KeyEvent) {
@@ -145,6 +508,10 @@ impl App {
         for p in &mut self.projects {
             p.refresh();
         }
+        let seen = self.launch.as_ref().and_then(|l| self.ours_driver(l)).is_some();
+        if seen && let Some(l) = &mut self.launch {
+            l.ours_seen = true;
+        }
         self.ask_github(false);
     }
 
@@ -189,6 +556,17 @@ impl App {
             self.help = false;
             return true;
         }
+        if self.pending_stop {
+            match key.code {
+                KeyCode::Char('y' | 'Y') => self.stop_confirmed(),
+                KeyCode::Char('n' | 'N') | KeyCode::Esc => {
+                    self.pending_stop = false;
+                    self.message = "nothing stopped".into();
+                }
+                _ => {}
+            }
+            return true;
+        }
         self.message.clear();
         if self.input.is_some() {
             self.on_input(key);
@@ -206,6 +584,8 @@ impl App {
             KeyCode::Char('q') => return false,
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => return false,
             KeyCode::Char('?') => self.help = true,
+            KeyCode::Char('S') => self.start_loop(),
+            KeyCode::Char('X') => self.stop_requested(),
             KeyCode::Char(c @ '1'..='4') => self.set_view(c as usize - '1' as usize),
             KeyCode::Char('l') | KeyCode::Right => self.set_view((self.view + 1) % VIEWS.len()),
             KeyCode::Char('h') | KeyCode::Left => self.set_view((self.view + VIEWS.len() - 1) % VIEWS.len()),
@@ -314,6 +694,7 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> std::io::Result<()> {
     let mut read_at = Instant::now();
     let mut asked_at = Instant::now();
     loop {
+        app.poll_start();
         app.take_answers();
         terminal.draw(|f| ui::draw(f, app))?;
         if event::poll(Duration::from_millis(400))? {
@@ -337,6 +718,7 @@ fn run(terminal: &mut DefaultTerminal, app: &mut App) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::{FakeSys, Terminal as Term};
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -476,5 +858,703 @@ mod tests {
     fn no_project_is_said_plainly() {
         let mut app = App::new(Vec::new());
         assert!(screen(&mut app).contains("No ticket loop has run"));
+    }
+
+    fn temp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("foreman-tk1-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn test_env(dir: &Path) -> session::Env {
+        session::Env {
+            board_owner: "acme".into(),
+            board_owner_kind: "users".into(),
+            board_number: "1".into(),
+            board_repo: "acme/demo".into(),
+            run_tickets_flags: "--flag-a".into(),
+            rex_session: Some("s".into()),
+            tmux: None,
+            tmpdir: dir.join("tmp"),
+            parent: HashMap::from([
+                ("PATH".to_string(), std::env::var("PATH").unwrap_or_default()),
+                ("HOME".to_string(), dir.join("home").to_string_lossy().into()),
+                ("BOARD_JSON".to_string(), "stale.json".to_string()),
+                ("RUN_TICKETS_CONFIG".to_string(), "/stale/agents.toml".to_string()),
+                ("RUN_TICKETS_MODEL".to_string(), "stale-model".to_string()),
+            ]),
+        }
+    }
+
+    fn repo_project(dir: &Path, name: &str) -> Project {
+        let repo = dir.join("projects").join(name);
+        let skill = repo.join(data::SKILL);
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("orchestrator.sh"), "#!/bin/bash\nexit 0\n").unwrap();
+        let state = dir.join("tmp").join(format!("{name}-loop"));
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("loop.log"), "").unwrap();
+        Project { name: name.into(), state_dir: state, repo: Some(repo), slug: Some("acme/demo".into()), config_root: dir.join("config"), ..Default::default() }
+    }
+
+    fn scenario(tag: &str) -> (PathBuf, Project, session::Env, Arc<FakeSys>) {
+        let dir = temp(tag);
+        let p = repo_project(&dir, "demo");
+        let env = test_env(&dir);
+        let sys = Arc::new(FakeSys::new(Some(Term::Rex { session: "s".into() })));
+        (dir, p, env, sys)
+    }
+
+    fn launch_for(p: &Project) -> session::Launch {
+        session::Launch { project: p.name.clone(), terminal: Term::Rex { session: "s".into() }, pane: "block:1".into(), pid: 4242, start_time: "Mon Jan  1 00:00:00 2026".into(), config_source: "built-in defaults".into(), ours_seen: false }
+    }
+
+    fn press_key(app: &mut App, code: KeyCode) {
+        assert!(app.on_key(KeyEvent::new(code, KeyModifiers::NONE)));
+    }
+
+    #[test]
+    fn start_opens_one_tab_with_only_the_allowed_environment() {
+        let (dir, p, env, sys) = scenario("start-env");
+        let state = p.state_dir.to_string_lossy().to_string();
+        let repo = p.repo.clone().unwrap();
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        assert!(app.launch.is_some(), "{}", app.message);
+        let calls = sys.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].name, "demo orchestrator");
+        assert_eq!(calls[0].dir, repo);
+        let e = &calls[0].env;
+        assert_eq!(e.get("RUN_TICKETS_STATE_DIR").map(String::as_str), Some(state.as_str()));
+        assert_eq!(e.get("BOARD_OWNER").map(String::as_str), Some("acme"));
+        assert_eq!(e.get("BOARD_OWNER_KIND").map(String::as_str), Some("users"));
+        assert_eq!(e.get("BOARD_NUMBER").map(String::as_str), Some("1"));
+        assert_eq!(e.get("REX_SESSION").map(String::as_str), Some("s"));
+        assert_eq!(e.get("RUN_TICKETS_FLAGS").map(String::as_str), Some("--flag-a"));
+        assert!(!e.contains_key("RUN_TICKETS_CONFIG"));
+        assert!(!e.contains_key("RUN_TICKETS_MODEL"));
+        assert!(!e.contains_key("BOARD_JSON"));
+        assert_eq!(e.get("HOME"), app.env.parent.get("HOME"));
+        let script = &calls[0].script;
+        assert!(script.contains("RUN_TICKETS_*|BOARD_*) unset"), "{script}");
+        assert!(script.contains("export BOARD_OWNER='acme'; ") && script.contains("export REX_SESSION='s'; "), "{script}");
+        assert!(!script.contains("stale"), "{script}");
+        for key in e.keys() {
+            if key.starts_with("RUN_TICKETS_") {
+                assert!(matches!(key.as_str(), "RUN_TICKETS_STATE_DIR" | "RUN_TICKETS_FLAGS"), "leaked {key}");
+            }
+        }
+        assert!(calls[0].script.contains("exec bash") && calls[0].script.contains("/run-tickets"));
+        assert!(calls[0].script.contains(&format!("{}.pid", calls[0].token)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn start_passes_the_owner_copy_only_when_it_exists() {
+        let (dir, p, env, sys) = scenario("start-copy");
+        let own = p.own_config().unwrap();
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, "[roles.orchestrator]\nharness = \"claude\"\nmodel = \"copy-model\"\n").unwrap();
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        let calls = sys.calls.lock().unwrap();
+        assert_eq!(calls[0].env.get("RUN_TICKETS_CONFIG").map(String::as_str), Some(own.to_string_lossy().as_ref()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn start_passes_an_organization_board_kind() {
+        let (dir, p, mut env, sys) = scenario("start-orgs");
+        env.board_owner_kind = "orgs".into();
+        env.board_owner = "acme".into();
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        let calls = sys.calls.lock().unwrap();
+        assert_eq!(calls[0].env.get("BOARD_OWNER_KIND").map(String::as_str), Some("orgs"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    type Mutate = Box<dyn Fn(&mut Project, &mut session::Env, &mut App, &Arc<FakeSys>)>;
+
+    #[test]
+    fn start_refuses_each_condition_and_opens_nothing() {
+        let cases: Vec<(&str, Mutate, &str)> = vec![
+            ("open", Box::new(|p, _, app, _| app.launch = Some(launch_for(p))), "starting or open"),
+            ("driver", Box::new(|p, _, _, _| p.driver_pid = Some(9)), "driver runs"),
+            ("unsaved", Box::new(|_, _, app, _| app.draft = Some(data::Config { compact_at: "off".into(), ..data::Config::default() })), "not saved"),
+            ("no-repo", Box::new(|p, _, _, _| p.repo = None), "no repo"),
+            ("no-orchestrator", Box::new(|p, _, _, _| { std::fs::remove_file(p.repo.as_ref().unwrap().join(data::SKILL).join("orchestrator.sh")).unwrap(); }), "no orchestrator.sh"),
+            ("no-terminal", Box::new(|_, _, _, sys| sys.cfg.lock().unwrap().terminal = None), "no Rex and no tmux"),
+            ("board-empty", Box::new(|_, env, _, _| env.board_owner.clear()), "board is not set"),
+            ("board-placeholder", Box::new(|_, env, _, _| env.board_owner = "your-login".into()), "board is not set"),
+            ("not-bound", Box::new(|_, env, _, _| env.board_repo = "acme/other".into()), "not the board's repo"),
+            ("no-slug", Box::new(|p, _, _, _| p.slug = None), "no GitHub repo known"),
+        ];
+        for (tag, mutate, want) in cases {
+            let (dir, mut p, mut env, sys) = scenario(&format!("refuse-{tag}"));
+            let mut app = App::with(Vec::new(), env.clone(), sys.clone());
+            mutate(&mut p, &mut env, &mut app, &sys);
+            app.projects.push(p);
+            app.env = env;
+            app.start_loop();
+            assert!(app.message.contains(want), "{tag}: {} lacks {want}", app.message);
+            assert!(sys.calls.lock().unwrap().is_empty(), "{tag} opened a tab");
+            assert!(app.starting.is_none(), "{tag} reserved");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn a_second_start_before_handoff_is_refused() {
+        let (dir, p, env, sys) = scenario("second-start");
+        {
+            let mut cfg = sys.cfg.lock().unwrap();
+            cfg.pane_delay = Duration::from_millis(40);
+            cfg.pid_delay = Duration::from_millis(40);
+        }
+        *sys.handoff.lock().unwrap() = Duration::from_millis(400);
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_loop();
+        assert!(app.starting.is_some());
+        app.start_loop();
+        assert!(app.message.contains("starting or open"), "{}", app.message);
+        assert_eq!(sys.calls.lock().unwrap().len(), 1);
+        while app.starting.is_some() {
+            app.poll_start();
+        }
+        assert!(app.launch.is_some(), "{}", app.message);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_pid_file_is_read_once_and_the_start_time_is_kept() {
+        let (dir, p, env, sys) = scenario("pid-once");
+        sys.add_proc(4242, None, "Mon Jan  1 00:00:00 2026", None, false);
+        {
+            let mut cfg = sys.cfg.lock().unwrap();
+            cfg.pid_delay = Duration::from_millis(20);
+        }
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        let launch = app.launch.as_ref().unwrap();
+        assert_eq!(launch.pid, 4242);
+        assert_eq!(launch.start_time, "Mon Jan  1 00:00:00 2026");
+        let token = sys.calls.lock().unwrap()[0].token.clone();
+        assert!(!dir.join("tmp/foreman").join(format!("{token}.pid")).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_start_the_terminal_refused_is_allowed_again() {
+        let (dir, p, env, sys) = scenario("retry-no-pane");
+        sys.cfg.lock().unwrap().open_err = Some("no such session".into());
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        assert!(app.start_failed.as_ref().is_some_and(|f| !f.held), "{}", app.message);
+        assert_eq!(app.message, "start failed: no such session");
+        assert!(sys.closed.lock().unwrap().is_empty());
+        sys.cfg.lock().unwrap().open_err = None;
+        sys.cfg.lock().unwrap().pane = Some("block:2".into());
+        app.start_and_wait();
+        assert_eq!(sys.calls.lock().unwrap().len(), 2);
+        assert!(app.launch.is_some(), "{}", app.message);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_start_whose_pane_the_app_closed_is_allowed_again() {
+        let (dir, p, env, sys) = scenario("retry-pane-gone");
+        {
+            let mut cfg = sys.cfg.lock().unwrap();
+            cfg.pane = Some("block:9".into());
+            cfg.pid = None;
+        }
+        sys.panes.lock().unwrap().insert("block:9".into(), 0);
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        assert!(app.start_failed.as_ref().is_some_and(|f| !f.held), "{}", app.message);
+        assert_eq!(sys.closed.lock().unwrap().as_slice(), ["block:9"]);
+        assert!(!sys.panes.lock().unwrap().contains_key("block:9"));
+        sys.cfg.lock().unwrap().pane = Some("block:2".into());
+        sys.cfg.lock().unwrap().pid = Some(7);
+        app.start_and_wait();
+        assert_eq!(sys.calls.lock().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_start_with_no_pane_id_is_held() {
+        let (dir, p, env, sys) = scenario("retry-no-pane-id");
+        sys.cfg.lock().unwrap().pane = None;
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        assert!(app.start_failed.as_ref().is_some_and(|f| f.held), "{}", app.message);
+        assert_eq!(app.message, "start failed: cannot confirm the tab is gone");
+        app.start_loop();
+        assert_eq!(app.message, "start failed: cannot confirm the tab is gone");
+        assert_eq!(sys.calls.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_cleanup_holds_the_reservation() {
+        let (dir, p, env, sys) = scenario("retry-pane-stays");
+        {
+            let mut cfg = sys.cfg.lock().unwrap();
+            cfg.pane = Some("block:9".into());
+            cfg.pid = None;
+            cfg.close_fails = true;
+        }
+        sys.panes.lock().unwrap().insert("block:9".into(), 0);
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        assert!(app.start_failed.as_ref().is_some_and(|f| f.held), "{}", app.message);
+        app.start_loop();
+        assert_eq!(app.message, "start failed: cannot confirm the tab is gone");
+        assert_eq!(sys.calls.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_late_pane_id_holds_the_reservation() {
+        let (dir, p, env, sys) = scenario("late-pane");
+        {
+            let mut cfg = sys.cfg.lock().unwrap();
+            cfg.pane_delay = Duration::from_millis(500);
+            cfg.pid = None;
+        }
+        *sys.handoff.lock().unwrap() = Duration::from_millis(80);
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        assert!(app.start_failed.as_ref().is_some_and(|f| f.held), "{}", app.message);
+        app.start_loop();
+        assert_eq!(app.message, "start failed: cannot confirm the tab is gone");
+        assert_eq!(sys.calls.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_old_token_file_is_not_read() {
+        let (dir, p, env, sys) = scenario("old-token");
+        let stale = dir.join("tmp/foreman/1-0.pid");
+        std::fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        std::fs::write(&stale, "999\n").unwrap();
+        sys.add_proc(4242, None, "Mon Jan  1 00:00:00 2026", None, false);
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        assert_eq!(app.launch.as_ref().map(|l| l.pid), Some(4242), "{}", app.message);
+        assert!(stale.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn executable(path: &Path, text: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn an_organization_board_reaches_the_loop_as_orgs() {
+        let (dir, p, mut env, sys) = scenario("orgs-path");
+        env.board_owner_kind = "orgs".into();
+        env.board_number = "7".into();
+        let skill = p.repo.as_ref().unwrap().join(data::SKILL);
+        let real = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..").join(data::SKILL);
+        std::fs::copy(real.join("loop.py"), skill.join("loop.py")).unwrap();
+        std::fs::write(skill.join("orchestrator.sh"), "#!/bin/bash
+here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import loop; loop.add_to_board(\"I_1\")' \"$here\"\n").unwrap();
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let record = dir.join("gh.args");
+        executable(&bin.join("gh"), &format!("#!/bin/bash\nprintf '%s\\n' \"$@\" > {}\n", record.display()));
+        {
+            let mut cfg = sys.cfg.lock().unwrap();
+            cfg.run_script = true;
+            cfg.pid = None;
+            cfg.server_env = env.parent.clone();
+            cfg.server_env.insert("PATH".into(), format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()));
+            cfg.server_env.insert("BOARD_OWNER_KIND".into(), "users".into());
+            cfg.server_env.insert("BOARD_OWNER".into(), "someone-else".into());
+        }
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        let mut text = String::new();
+        for _ in 0..200 {
+            text = std::fs::read_to_string(&record).unwrap_or_default();
+            if !text.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(text.lines().any(|l| l == "orgs/acme/projectsV2/7/items"), "gh got: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_non_github_origin_at_the_bound_path_has_no_start() {
+        let dir = temp("gitlab");
+        let projects = dir.join("projects");
+        let repo = projects.join("demo");
+        std::fs::create_dir_all(repo.join(data::SKILL)).unwrap();
+        std::fs::write(repo.join(data::SKILL).join("orchestrator.sh"), "#!/bin/bash\n").unwrap();
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&repo).args(args).output().unwrap().status.success());
+        git(&["init", "-q"]);
+        git(&["remote", "add", "origin", "https://gitlab.com/acme/demo.git"]);
+        let state = dir.join("tmp").join("demo-loop");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("loop.log"), "").unwrap();
+        let p = Project::load(&state, &projects, &dir.join("config"));
+        assert_eq!(p.repo.as_deref(), Some(repo.as_path()));
+        assert_eq!(p.slug, None);
+        let sys = Arc::new(FakeSys::new(Some(Term::Rex { session: "s".into() })));
+        let mut app = App::with(vec![p], test_env(&dir), sys.clone());
+        app.start_loop();
+        assert!(app.message.contains("no GitHub repo known"), "{}", app.message);
+        assert!(sys.calls.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_after_a_restart_calls_nothing() {
+        let (dir, mut app, sys) = stop_app("stop-restart", Term::Rex { session: "s".into() });
+        let projects = std::mem::take(&mut app.projects);
+        let mut again = App::with(projects, app.env.clone(), sys.clone());
+        press_key(&mut again, KeyCode::Char('X'));
+        assert_eq!(again.message, "cannot confirm the tab this app started: nothing stopped");
+        assert!(!again.pending_stop);
+        assert!(sys.closed.lock().unwrap().is_empty());
+        assert!(sys.panes.lock().unwrap().contains_key("block:1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_open_orchestrator_with_another_live_driver_shows_that_driver() {
+        let (dir, mut app, sys) = stop_app("open-other", Term::Rex { session: "s".into() });
+        sys.add_proc(6000, Some(1), "Mon Jan  1 00:00:02 2026", None, true);
+        app.projects[0].driver_pid = Some(6000);
+        assert_eq!(app.driver_state(app.current().unwrap()), DriverState::Other(6000));
+        assert!(screen(&mut app).contains("driver running (pid 6000)"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rex_json_names_the_new_block() {
+        let v: serde_json::Value = serde_json::from_str(r#"{"window_id":"window:1","label":"demo orchestrator","focused_block_id":"block:7","layers":[{"blocks":[{"block_id":"block:7"}]}]}"#).unwrap();
+        assert_eq!(session::block_of(&v).as_deref(), Some("block:7"));
+        let v: serde_json::Value = serde_json::from_str(r#"{"window":{"layers":[{"blocks":[{"block_id":"block:8"}]}]}}"#).unwrap();
+        assert_eq!(session::block_of(&v).as_deref(), Some("block:8"));
+    }
+
+    fn stop_app(tag: &str, terminal: Term) -> (PathBuf, App, Arc<FakeSys>) {
+        let dir = temp(tag);
+        let p = repo_project(&dir, "demo");
+        let env = test_env(&dir);
+        let sys = Arc::new(FakeSys::new(Some(terminal.clone())));
+        let pane = match terminal {
+            Term::Rex { .. } => "block:1",
+            Term::Tmux => "%1",
+        };
+        sys.panes.lock().unwrap().insert(pane.into(), 4242);
+        sys.add_proc(4242, None, "Mon Jan  1 00:00:00 2026", None, false);
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.launch = Some(session::Launch { pane: pane.into(), terminal, ..launch_for(app.current().unwrap()) });
+        (dir, app, sys)
+    }
+
+    #[test]
+    fn stop_with_no_record_says_so_and_calls_nothing() {
+        let dir = temp("stop-nothing");
+        let p = repo_project(&dir, "demo");
+        let sys = Arc::new(FakeSys::new(Some(Term::Rex { session: "s".into() })));
+        let mut app = App::with(vec![p], test_env(&dir), sys.clone());
+        press_key(&mut app, KeyCode::Char('X'));
+        assert_eq!(app.message, "cannot confirm the tab this app started: nothing stopped");
+        assert!(sys.closed.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_asks_first_and_n_leaves_the_tab_open() {
+        let (dir, mut app, sys) = stop_app("stop-cancel", Term::Rex { session: "s".into() });
+        press_key(&mut app, KeyCode::Char('X'));
+        assert!(app.pending_stop);
+        assert!(screen(&mut app).contains("stop the loop of demo? y/n"));
+        press_key(&mut app, KeyCode::Char('n'));
+        assert!(!app.pending_stop);
+        assert_eq!(app.message, "nothing stopped");
+        assert!(sys.closed.lock().unwrap().is_empty());
+        assert!(app.launch.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_closes_only_that_pane_and_leaves_a_sibling() {
+        let (dir, mut app, sys) = stop_app("stop-sibling", Term::Rex { session: "s".into() });
+        sys.panes.lock().unwrap().insert("block:2".into(), 777);
+        press_key(&mut app, KeyCode::Char('X'));
+        press_key(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.message, "tab closed; no driver of ours was seen");
+        assert_eq!(sys.closed.lock().unwrap().as_slice(), ["block:1"]);
+        assert!(sys.panes.lock().unwrap().contains_key("block:2"));
+        assert!(app.launch.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_refuses_a_replaced_pane() {
+        let (dir, mut app, sys) = stop_app("stop-replaced", Term::Tmux);
+        sys.panes.lock().unwrap().insert("%1".into(), 9999);
+        press_key(&mut app, KeyCode::Char('X'));
+        press_key(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.message, "cannot confirm the tab this app started: nothing stopped");
+        assert!(sys.closed.lock().unwrap().is_empty());
+        assert!(app.launch.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_reports_a_close_that_fails() {
+        let (dir, mut app, sys) = stop_app("stop-close-fails", Term::Rex { session: "s".into() });
+        sys.cfg.lock().unwrap().close_fails = true;
+        press_key(&mut app, KeyCode::Char('X'));
+        press_key(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.message, "could not close the tab: the terminal refused");
+        assert!(app.launch.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_says_when_the_driver_still_runs() {
+        let (dir, mut app, sys) = stop_app("stop-driver-stays", Term::Rex { session: "s".into() });
+        sys.add_proc(5000, Some(4242), "Mon Jan  1 00:00:01 2026", None, true);
+        *sys.stop.lock().unwrap() = Duration::from_millis(60);
+        press_key(&mut app, KeyCode::Char('X'));
+        press_key(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.message, "driver pid 5000 still runs: stop it from a terminal");
+        assert!(sys.closed.lock().unwrap().as_slice() == ["block:1"]);
+        assert!(app.launch.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_waits_out_a_driver_that_ends() {
+        let (dir, mut app, sys) = stop_app("stop-driver-ends", Term::Rex { session: "s".into() });
+        sys.add_proc(5000, Some(4242), "Mon Jan  1 00:00:01 2026", None, true);
+        *sys.stop.lock().unwrap() = Duration::from_millis(400);
+        let procs = sys.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            procs.procs.lock().unwrap().remove(&5000);
+        });
+        press_key(&mut app, KeyCode::Char('X'));
+        press_key(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.message, "tab closed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stop_does_not_mistake_a_reused_driver_pid_for_ours() {
+        let (dir, mut app, sys) = stop_app("stop-pid-reused", Term::Rex { session: "s".into() });
+        sys.add_proc(5000, Some(4242), "Mon Jan  1 00:00:01 2026", None, true);
+        *sys.stop.lock().unwrap() = Duration::from_millis(400);
+        let procs = sys.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            if let Some(p) = procs.procs.lock().unwrap().get_mut(&5000) {
+                p.start = "Tue Jan  2 00:00:00 2026".into();
+            }
+        });
+        press_key(&mut app, KeyCode::Char('X'));
+        press_key(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.message, "tab closed");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn driver_line_names_ours_the_other_and_the_open_states() {
+        let (dir, mut app, sys) = stop_app("driver-line", Term::Rex { session: "s".into() });
+        let p = app.current().unwrap();
+        assert_eq!(app.driver_state(p), DriverState::OpenNoDriver);
+        sys.add_proc(5000, Some(4242), "Mon Jan  1 00:00:01 2026", None, true);
+        assert_eq!(app.driver_state(app.current().unwrap()), DriverState::Ours(5000));
+        assert!(screen(&mut app).contains("orchestrator open, driver pid 5000"));
+        app.launch.as_mut().unwrap().ours_seen = true;
+        sys.procs.lock().unwrap().remove(&5000);
+        assert_eq!(app.driver_state(app.current().unwrap()), DriverState::OpenDriverEnded);
+        assert!(screen(&mut app).contains("orchestrator open, driver ended"));
+        app.launch = None;
+        app.projects[0].driver_pid = Some(777);
+        assert_eq!(app.driver_state(app.current().unwrap()), DriverState::Other(777));
+        assert!(screen(&mut app).contains("driver running (pid 777)"));
+        app.projects[0].driver_pid = None;
+        app.projects[0].done = true;
+        assert_eq!(app.driver_state(app.current().unwrap()), DriverState::Ended);
+        assert!(screen(&mut app).contains("driver ended: LOOP DONE"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_driver_line_shows_a_start_in_progress() {
+        let (dir, p, env, sys) = scenario("driver-starting");
+        let mut app = App::with(vec![p], env, sys);
+        app.starting = Some(Starting { project: "demo".into(), terminal: Term::Rex { session: "s".into() }, pane: None, pane_done: false, pane_err: None, pid: None, pid_path: dir.join("tmp/x.pid"), token: "x".into(), config_source: "built-in defaults".into(), rx: channel().1, deadline: Instant::now() });
+        assert_eq!(app.driver_state(app.current().unwrap()), DriverState::Starting);
+        assert!(screen(&mut app).contains("orchestrator starting"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_source_is_the_copy_then_the_kit_file_then_defaults() {
+        let dir = temp("config-source");
+        let mut p = repo_project(&dir, "demo");
+        assert_eq!(config_source(p.repo.as_ref().unwrap(), &p), "built-in defaults");
+        let kit = p.repo.as_ref().unwrap().join(data::SKILL).join("agents.toml");
+        std::fs::write(&kit, "").unwrap();
+        assert_eq!(config_source(p.repo.as_ref().unwrap(), &p), data::for_eyes(&kit));
+        let own = p.own_config().unwrap();
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, "").unwrap();
+        assert_eq!(config_source(p.repo.as_ref().unwrap(), &p), data::for_eyes(&own));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = &mut p;
+    }
+
+    #[test]
+    fn only_a_github_origin_counts_and_two_repos_keep_their_own_slug() {
+        assert_eq!(data::slug_from_url("https://github.com/acme/demo.git").as_deref(), Some("acme/demo"));
+        assert_eq!(data::slug_from_url("git@github.com:acme/demo").as_deref(), Some("acme/demo"));
+        assert_eq!(data::slug_from_url("https://gitlab.com/acme/demo"), None);
+        assert_eq!(data::slug_from_url("https://github.com/acme/one").as_deref(), Some("acme/one"));
+        assert_eq!(data::slug_from_url("https://github.com/acme/two").as_deref(), Some("acme/two"));
+    }
+
+    #[test]
+    fn start_uses_the_owner_copy_for_the_orchestrator_model() {
+        let dir = temp("negative-control");
+        let p = repo_project(&dir, "demo");
+        let repo = p.repo.clone().unwrap();
+        let real = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let skill = repo.join(data::SKILL);
+        std::fs::copy(real.join(data::SKILL).join("orchestrator.sh"), skill.join("orchestrator.sh")).unwrap();
+        std::fs::copy(real.join(data::SKILL).join("agents.py"), skill.join("agents.py")).unwrap();
+        std::fs::write(skill.join("agents.toml"), "[roles.orchestrator]\nharness = \"claude\"\nmodel = \"repo-model\"\n").unwrap();
+        let own = p.own_config().unwrap();
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        std::fs::write(&own, "[roles.orchestrator]\nharness = \"claude\"\nmodel = \"copy-model\"\n").unwrap();
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let log = dir.join("claude.log");
+        std::fs::write(bin.join("claude"), format!("#!/bin/bash\nprintf '%s\\n' \"$@\" > {}\nsleep 1\n", log.display())).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let env = test_env(&dir);
+        let sys = Arc::new(FakeSys::new(Some(Term::Rex { session: "s".into() })));
+        {
+            let mut cfg = sys.cfg.lock().unwrap();
+            cfg.run_script = true;
+            cfg.pid = None;
+            cfg.server_env = env.parent.clone();
+            cfg.server_env.insert("PATH".into(), format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default()));        }
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        assert!(app.launch.is_some(), "{}", app.message);
+        let mut text = String::new();
+        for _ in 0..100 {
+            text = std::fs::read_to_string(&log).unwrap_or_default();
+            if !text.is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(text.contains("copy-model"), "claude got: {text}");
+        assert!(!text.contains("repo-model"), "claude got: {text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn svg(app: &mut App) -> String {
+        use ratatui::style::{Color, Modifier};
+        let mut t = Terminal::new(TestBackend::new(110, 30)).unwrap();
+        t.draw(|f| ui::draw(f, app)).unwrap();
+        let b = t.backend().buffer().clone();
+        let hex = |c: Color, fallback: &str| match c {
+            Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+            _ => fallback.to_string(),
+        };
+        let (w, h) = (8.4_f64, 18.0_f64);
+        let mut out = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" font-family=\"Menlo, monospace\" font-size=\"14\"><rect width=\"100%\" height=\"100%\" fill=\"#191724\"/>", w * b.area.width as f64, h * b.area.height as f64);
+        for y in 0..b.area.height {
+            for x in 0..b.area.width {
+                let c = &b[(x, y)];
+                let bg = hex(c.bg, "#191724");
+                if bg != "#191724" {
+                    out.push_str(&format!("<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{h}\" fill=\"{bg}\"/>", w * x as f64, h * y as f64, w + 0.3));
+                }
+                let sym = c.symbol();
+                if sym.trim().is_empty() {
+                    continue;
+                }
+                let text = sym.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+                let weight = if c.modifier.contains(Modifier::BOLD) { " font-weight=\"bold\"" } else { "" };
+                out.push_str(&format!("<text x=\"{:.1}\" y=\"{:.1}\" fill=\"{}\"{weight}>{text}</text>", w * x as f64, h * y as f64 + 13.5, hex(c.fg, "#e0def4")));
+            }
+        }
+        out.push_str("</svg>\n");
+        out
+    }
+
+    #[test]
+    fn screens_for_the_pr() {
+        let shots = std::env::var("FOREMAN_SHOTS").ok().map(PathBuf::from);
+        let mut keep = |name: &str, want: &str, app: &mut App| {
+            let s = screen(app);
+            assert!(s.contains(want), "{name} lacks {want}:\n{s}");
+            if let Some(dir) = &shots {
+                std::fs::create_dir_all(dir).unwrap();
+                std::fs::write(dir.join(format!("{name}.svg")), svg(app)).unwrap();
+            }
+        };
+        let (dir, mut app, sys) = stop_app("screens", Term::Rex { session: "s".into() });
+        let lines: Vec<String> = ["22:50:58 started TK-132 #363 on feat/paywall (rex:block:1)", "01:28:40 TK-132 review 1 (pr 365)", "02:00:00 started TK-140 #370 on fix/deck (rex:block:2)", "02:40:00 MERGED TK-139 pr 369"].iter().map(|l| l.to_string()).collect();
+        let (tickets, _) = data::parse_log(&lines);
+        app.projects[0].log = lines;
+        app.projects[0].tickets = tickets;
+        let launch = app.launch.take();
+        app.starting = Some(Starting { project: "demo".into(), terminal: Term::Rex { session: "s".into() }, pane: None, pane_done: false, pane_err: None, pid: None, pid_path: dir.join("tmp/x.pid"), token: "x".into(), config_source: "built-in defaults".into(), rx: channel().1, deadline: Instant::now() });
+        app.message = "orchestrator starting".into();
+        keep("1-starting", "orchestrator starting", &mut app);
+        app.starting = None;
+        app.launch = launch;
+        app.message = "started the loop for demo".into();
+        keep("2-open-no-driver", "orchestrator open, no driver yet", &mut app);
+        app.message.clear();
+        sys.add_proc(5000, Some(4242), "Mon Jan  1 00:00:01 2026", None, true);
+        keep("3-open-driver-pid", "orchestrator open, driver pid 5000", &mut app);
+        app.launch.as_mut().unwrap().ours_seen = true;
+        sys.procs.lock().unwrap().remove(&5000);
+        keep("4-open-driver-ended", "orchestrator open, driver ended", &mut app);
+        app.projects[0].driver_pid = Some(6000);
+        keep("5-open-other-driver", "driver running (pid 6000)", &mut app);
+        app.projects[0].driver_pid = None;
+        press_key(&mut app, KeyCode::Char('X'));
+        keep("6-stop-prompt", "stop the loop of demo? y/n", &mut app);
+        press_key(&mut app, KeyCode::Char('y'));
+        keep("7-stop-tab-closed", "tab closed; no driver of ours was seen", &mut app);
+        app.message = "driver pid 5000 still runs: stop it from a terminal".into();
+        keep("8-stop-driver-still-runs", "driver pid 5000 still runs", &mut app);
+        app.start_failed = Some(StartFailure { project: "demo".into(), held: true });
+        press_key(&mut app, KeyCode::Char('S'));
+        keep("9-start-held", "start failed: cannot confirm the tab is gone", &mut app);
+        app.start_failed = None;
+        app.env.board_repo = "acme/other".into();
+        press_key(&mut app, KeyCode::Char('S'));
+        keep("10-start-not-bound", "acme/demo is not the board's repo (FOREMAN_BOARD_REPO)", &mut app);
+        press_key(&mut app, KeyCode::Char('?'));
+        keep("11-keys", "start a loop, or stop one started here", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
