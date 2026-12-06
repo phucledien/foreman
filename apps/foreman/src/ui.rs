@@ -78,17 +78,27 @@ fn draw_top(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
-    let mut spans = Vec::new();
-    for (i, v) in VIEWS.iter().enumerate() {
+    let tab = |i: usize| {
         let style = if i == app.view { s().fg(BG).bg(FOCUS).add_modifier(Modifier::BOLD) } else { s().fg(DIM) };
-        spans.push(Span::styled(format!(" {} {} ", i + 1, v), style));
-    }
+        Span::styled(format!(" {} {} ", i + 1, VIEWS[i]), style)
+    };
+    let all: Vec<Span> = (0..VIEWS.len()).map(tab).collect();
     let (hint, color) = if app.pending_stop {
         (format!("  stop the loop of {}? y/n", app.current().map(|p| p.name.clone()).unwrap_or_default()), LOVE)
     } else if app.message.is_empty() {
         ("  h/l view · j/k move · tab project · S start · X stop · r read again · ? keys · q quit".to_string(), MUTED)
     } else {
         (format!("  {}", app.message), GOLD)
+    };
+    let width = area.width as usize;
+    let need = hint.chars().count();
+    let wide: usize = all.iter().map(|t| t.content.chars().count()).sum();
+    let mut spans = if color == MUTED || wide + need <= width {
+        all
+    } else if VIEWS[app.view].chars().count() + 4 + need <= width {
+        vec![tab(app.view)]
+    } else {
+        Vec::new()
     };
     spans.push(Span::styled(hint, s().fg(color)));
     f.render_widget(Paragraph::new(Line::from(spans)).style(s().bg(PANEL)), area);
