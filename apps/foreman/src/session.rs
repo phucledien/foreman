@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, channel};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Debug, Default)]
 pub struct Env {
@@ -12,6 +13,8 @@ pub struct Env {
     pub board_repo: String,
     pub run_tickets_flags: String,
     pub rex_session: Option<String>,
+    pub rex_block: Option<String>,
+    pub rex_server: Option<String>,
     pub tmux: Option<String>,
     pub tmpdir: PathBuf,
     pub parent: HashMap<String, String>,
@@ -21,14 +24,17 @@ impl Env {
     pub fn from_process() -> Env {
         let parent: HashMap<String, String> = std::env::vars().collect();
         let var = |name: &str| parent.get(name).cloned().unwrap_or_default();
+        let set = |name: &str| parent.get(name).cloned().filter(|s| !s.is_empty());
         Env {
             board_owner: var("BOARD_OWNER"),
             board_owner_kind: var("BOARD_OWNER_KIND"),
             board_number: var("BOARD_NUMBER"),
             board_repo: var("FOREMAN_BOARD_REPO"),
             run_tickets_flags: var("RUN_TICKETS_FLAGS"),
-            rex_session: parent.get("REX_SESSION").cloned().filter(|s| !s.is_empty()),
-            tmux: parent.get("TMUX").cloned().filter(|s| !s.is_empty()),
+            rex_session: set("REX_SESSION"),
+            rex_block: set("REX_BLOCK"),
+            rex_server: set("REX_SERVER"),
+            tmux: set("TMUX"),
             tmpdir: PathBuf::from(if var("TMPDIR").is_empty() { "/tmp".into() } else { var("TMPDIR") }),
             parent,
         }
@@ -37,8 +43,8 @@ impl Env {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Terminal {
-    Rex { session: String },
-    Tmux,
+    Rex { server: Option<String>, session: String },
+    Tmux { socket: String },
 }
 
 #[derive(Clone, Debug)]
@@ -70,14 +76,26 @@ pub enum DriverState {
     Unknown,
 }
 
-pub type PaneResult = Result<Option<String>, String>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Opened {
+    Pane(String),
+    Unknown(String),
+}
+
+pub type PaneResult = (Opened, Instant);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Presence {
+    Here(Option<u32>),
+    Gone,
+    Unknown,
+}
 
 pub trait Sys: Send + Sync {
     fn find_terminal(&self, env: &Env) -> Option<Terminal>;
     fn open_tab(&self, terminal: &Terminal, name: &str, dir: &Path, script: &str, env: &HashMap<String, String>, token: &str) -> Result<Receiver<PaneResult>, String>;
-    fn pane_pid(&self, terminal: &Terminal, pane: &str) -> Option<u32>;
-    fn pane_exists(&self, terminal: &Terminal, pane: &str) -> bool;
-    fn close_pane(&self, terminal: &Terminal, pane: &str) -> Result<(), String>;
+    fn pane(&self, terminal: &Terminal, pane: &str) -> Presence;
+    fn close_pane(&self, terminal: &Terminal, pane: &str, expect: Option<u32>) -> Result<(), String>;
     fn start_time(&self, pid: u32) -> Option<String>;
     fn parent(&self, pid: u32) -> Option<u32>;
     fn loop_pids(&self) -> Vec<u32>;
@@ -89,6 +107,9 @@ pub trait Sys: Send + Sync {
 pub fn block_of(v: &serde_json::Value) -> Option<String> {
     match v {
         serde_json::Value::Object(map) => {
+            if let Some(id) = map.get("block_ids").and_then(|b| b.as_array()).and_then(|a| a.first()).and_then(|b| b.as_str()) {
+                return Some(id.to_string());
+            }
             for key in ["focused_block_id", "block_id"] {
                 if let Some(id) = map.get(key).and_then(|b| b.as_str()) {
                     return Some(id.to_string());
@@ -101,10 +122,29 @@ pub fn block_of(v: &serde_json::Value) -> Option<String> {
     }
 }
 
+pub fn tmux_socket(value: &str) -> Option<String> {
+    value.split(',').next().filter(|s| !s.is_empty()).map(str::to_string)
+}
+
 static TOKEN: AtomicU64 = AtomicU64::new(0);
 
 pub fn token() -> String {
-    format!("{}-{}", std::process::id(), TOKEN.fetch_add(1, Ordering::Relaxed))
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or_default();
+    format!("{}-{nanos}-{}", std::process::id(), TOKEN.fetch_add(1, Ordering::Relaxed))
+}
+
+pub fn reserve(dir: &Path, mut make: impl FnMut() -> String) -> std::io::Result<(String, PathBuf)> {
+    std::fs::create_dir_all(dir)?;
+    for _ in 0..16 {
+        let token = make();
+        let path = dir.join(format!("{token}.pid"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => return Ok((token, path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "no free handoff file"))
 }
 
 fn which(name: &str) -> Option<PathBuf> {
@@ -114,6 +154,32 @@ fn which(name: &str) -> Option<PathBuf> {
 
 fn fixed(name: &str, fallback: &str) -> PathBuf {
     which(name).unwrap_or_else(|| PathBuf::from(fallback))
+}
+
+fn strings(args: &[&str]) -> Vec<String> {
+    args.iter().map(|a| a.to_string()).collect()
+}
+
+fn rex_args(server: &Option<String>, rest: &[&str]) -> Vec<String> {
+    let mut args = Vec::new();
+    if let Some(server) = server {
+        args.push("-S".to_string());
+        args.push(server.clone());
+    }
+    args.extend(strings(rest));
+    args
+}
+
+fn tmux_args(socket: &str, rest: &[&str]) -> Vec<String> {
+    let mut args = vec!["-S".to_string(), socket.to_string()];
+    args.extend(strings(rest));
+    args
+}
+
+struct Ran {
+    ok: bool,
+    out: String,
+    err: String,
 }
 
 pub struct RealSys {
@@ -139,129 +205,159 @@ impl RealSys {
         }
     }
 
-    fn capture(&self, program: &Path, args: &[String], env: Option<&HashMap<String, String>>) -> Option<String> {
-        let mut cmd = Command::new(program);
-        cmd.args(args);
-        if let Some(env) = env {
-            cmd.env_clear();
-            for (k, v) in env {
-                cmd.env(k, v);
-            }
+    fn exec(&self, program: &Path, args: &[String]) -> Option<Ran> {
+        let out = Command::new(program).args(args).stdin(Stdio::null()).output().ok()?;
+        Some(Ran { ok: out.status.success(), out: String::from_utf8_lossy(&out.stdout).trim().to_string(), err: String::from_utf8_lossy(&out.stderr).trim().to_string() })
+    }
+
+    fn capture(&self, program: &Path, args: &[String]) -> Option<String> {
+        self.exec(program, args).filter(|r| r.ok).map(|r| r.out)
+    }
+
+    fn refused(ran: Option<Ran>) -> Result<(), String> {
+        match ran {
+            Some(r) if r.ok => Ok(()),
+            Some(r) if !r.err.is_empty() => Err(r.err),
+            Some(_) => Err("the terminal refused".into()),
+            None => Err("the terminal did not run".into()),
         }
-        let out = cmd.output().ok()?;
-        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    }
+}
+
+impl Default for RealSys {
+    fn default() -> RealSys {
+        RealSys::new()
     }
 }
 
 impl Sys for RealSys {
     fn find_terminal(&self, env: &Env) -> Option<Terminal> {
-        if let Some(session) = env.rex_session.clone() && self.rex.is_some() {
-            return Some(Terminal::Rex { session });
+        if let Some(rex) = &self.rex {
+            let server = env.rex_server.clone();
+            let session = env.rex_session.clone().or_else(|| {
+                let block = env.rex_block.as_ref()?;
+                let out = self.capture(rex, &rex_args(&server, &["block", "inspect", block, "--json"]))?;
+                serde_json::from_str::<serde_json::Value>(&out).ok()?.get("session_id")?.as_str().map(str::to_string)
+            });
+            if let Some(session) = session {
+                return Some(Terminal::Rex { server, session });
+            }
         }
-        if env.tmux.is_some() && self.tmux.is_some() {
-            return Some(Terminal::Tmux);
+        if self.tmux.is_some()
+            && let Some(socket) = env.tmux.as_deref().and_then(tmux_socket)
+        {
+            return Some(Terminal::Tmux { socket });
         }
         None
     }
 
     fn open_tab(&self, terminal: &Terminal, name: &str, dir: &Path, script: &str, env: &HashMap<String, String>, _token: &str) -> Result<Receiver<PaneResult>, String> {
-        let mut cmd;
-        match terminal {
-            Terminal::Rex { session } => {
-                let rex = self.rex.as_ref().ok_or("no rex")?;
-                cmd = Command::new(rex);
-                cmd.args(["window", "new", "-s", session, name, "-c", &dir.to_string_lossy(), "--focus=false", "--json", "--", "bash", "-c", script]);
+        let dir = dir.to_string_lossy();
+        let mut cmd = match terminal {
+            Terminal::Rex { server, session } => {
+                let mut cmd = Command::new(self.rex.as_ref().ok_or("no rex")?);
+                cmd.args(rex_args(server, &["window", "new", "-s", session, name, "-c", &dir, "--focus=false", "--json", "--", "bash", "-c", script]));
+                cmd
             }
-            Terminal::Tmux => {
-                let tmux = self.tmux.as_ref().ok_or("no tmux")?;
-                cmd = Command::new(tmux);
-                cmd.args(["new-window", "-d", "-n", name, "-c", &dir.to_string_lossy(), "-P", "-F", "#{pane_id}", "bash", "-c", script]);
+            Terminal::Tmux { socket } => {
+                let mut cmd = Command::new(self.tmux.as_ref().ok_or("no tmux")?);
+                cmd.args(tmux_args(socket, &["new-window", "-d", "-n", name, "-c", &dir, "-P", "-F", "#{pane_id}", "bash", "-c", script]));
+                cmd
             }
-        }
+        };
         cmd.env_clear();
         for (k, v) in env {
             cmd.env(k, v);
         }
-        cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+        cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let child = cmd.spawn().map_err(|e| e.to_string())?;
         let rex = matches!(terminal, Terminal::Rex { .. });
         let (tx, rx) = channel();
         std::thread::spawn(move || {
-            let out = child.wait_with_output();
-            let result = match out {
+            let result = match child.wait_with_output() {
                 Ok(out) if out.status.success() => {
-                    let text = String::from_utf8_lossy(&out.stdout);
+                    let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
                     let id = if rex {
                         serde_json::from_str::<serde_json::Value>(&text).ok().and_then(|v| block_of(&v))
                     } else {
-                        text.lines().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_string())
+                        text.lines().map(str::trim).find(|l| l.starts_with('%')).map(str::to_string)
                     };
-                    Ok(id)
+                    match id {
+                        Some(id) => Opened::Pane(id),
+                        None => Opened::Unknown(format!("the terminal named no pane: {text}")),
+                    }
                 }
-                Ok(out) => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
-                Err(e) => Err(e.to_string()),
+                Ok(out) => {
+                    let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                    Opened::Unknown(if err.is_empty() { format!("the terminal ended with {}", out.status) } else { err })
+                }
+                Err(e) => Opened::Unknown(e.to_string()),
             };
-            let _ = tx.send(result);
+            let _ = tx.send((result, Instant::now()));
         });
         Ok(rx)
     }
 
-    fn pane_pid(&self, terminal: &Terminal, pane: &str) -> Option<u32> {
+    fn pane(&self, terminal: &Terminal, pane: &str) -> Presence {
         match terminal {
-            Terminal::Rex { .. } => None,
-            Terminal::Tmux => {
-                let tmux = self.tmux.as_ref()?;
-                let out = self.capture(tmux, &["display-message".into(), "-p".into(), "-t".into(), pane.into(), "#{pane_pid}".into()], None)?;
-                out.trim().parse().ok()
+            Terminal::Rex { server, session } => {
+                let Some(rex) = &self.rex else { return Presence::Unknown };
+                match self.exec(rex, &rex_args(server, &["block", "inspect", "-s", session, pane, "--json"])) {
+                    Some(r) if r.ok => Presence::Here(None),
+                    Some(r) if r.err.contains("not found") || r.out.contains("not found") => Presence::Gone,
+                    _ => Presence::Unknown,
+                }
+            }
+            Terminal::Tmux { socket } => {
+                let Some(tmux) = &self.tmux else { return Presence::Unknown };
+                match self.exec(tmux, &tmux_args(socket, &["list-panes", "-a", "-F", "#{pane_id} #{pane_pid} #{pane_dead}"])) {
+                    Some(r) if r.ok => {
+                        let row = r.out.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).find(|f| f.first() == Some(&pane));
+                        match row {
+                            Some(f) if f.get(2) == Some(&"1") => Presence::Gone,
+                            Some(f) => Presence::Here(f.get(1).and_then(|p| p.parse().ok())),
+                            None => Presence::Gone,
+                        }
+                    }
+                    Some(r) if ["no server running", "No such file or directory", "Connection refused"].iter().any(|s| r.err.contains(s)) => Presence::Gone,
+                    _ => Presence::Unknown,
+                }
             }
         }
     }
 
-    fn pane_exists(&self, terminal: &Terminal, pane: &str) -> bool {
+    fn close_pane(&self, terminal: &Terminal, pane: &str, expect: Option<u32>) -> Result<(), String> {
         match terminal {
-            Terminal::Rex { session } => self.rex.as_ref().is_some_and(|rex| {
-                self.capture(rex, &["block".into(), "inspect".into(), "-s".into(), session.clone(), pane.into(), "--json".into()], None).is_some()
-            }),
-            Terminal::Tmux => self.pane_pid(terminal, pane).is_some(),
-        }
-    }
-
-    fn close_pane(&self, terminal: &Terminal, pane: &str) -> Result<(), String> {
-        match terminal {
-            Terminal::Rex { session } => {
+            Terminal::Rex { server, session } => {
                 let rex = self.rex.as_ref().ok_or("no rex")?;
-                let mut cmd = Command::new(rex);
-                cmd.args(["block", "close", "-s", session, pane]);
-                let out = cmd.output().map_err(|e| e.to_string())?;
-                if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+                RealSys::refused(self.exec(rex, &rex_args(server, &["block", "close", "-s", session, pane])))
             }
-            Terminal::Tmux => {
+            Terminal::Tmux { socket } => {
                 let tmux = self.tmux.as_ref().ok_or("no tmux")?;
-                let mut cmd = Command::new(tmux);
-                cmd.args(["kill-pane", "-t", pane]);
-                let out = cmd.output().map_err(|e| e.to_string())?;
-                if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
+                let args = match expect {
+                    Some(pid) => tmux_args(socket, &["if-shell", "-F", "-t", pane, &format!("#{{==:#{{pane_pid}},{pid}}}"), &format!("kill-pane -t {pane}")]),
+                    None => tmux_args(socket, &["kill-pane", "-t", pane]),
+                };
+                RealSys::refused(self.exec(tmux, &args))
             }
         }
     }
 
     fn start_time(&self, pid: u32) -> Option<String> {
-        self.capture(&self.ps, &["-o".into(), "lstart=".into(), "-p".into(), pid.to_string()], None).filter(|s| !s.is_empty())
+        self.capture(&self.ps, &strings(&["-o", "lstart=", "-p", &pid.to_string()])).filter(|s| !s.is_empty())
     }
 
     fn parent(&self, pid: u32) -> Option<u32> {
-        self.capture(&self.ps, &["-o".into(), "ppid=".into(), "-p".into(), pid.to_string()], None)?.trim().parse().ok()
+        self.capture(&self.ps, &strings(&["-o", "ppid=", "-p", &pid.to_string()]))?.trim().parse().ok()
     }
 
     fn loop_pids(&self) -> Vec<u32> {
-        self.capture(&self.pgrep, &["-f".into(), "run-tickets/loop.py".into()], None)
-            .map(|s| s.lines().filter_map(|l| l.trim().parse().ok()).collect())
-            .unwrap_or_default()
+        let pids: Vec<u32> = self.capture(&self.pgrep, &strings(&["-f", "run-tickets/loop.py"])).map(|s| s.lines().filter_map(|l| l.trim().parse().ok()).collect()).unwrap_or_default();
+        pids.into_iter().filter(|pid| self.capture(&self.ps, &strings(&["-o", "comm=", "-p", &pid.to_string()])).is_some_and(|c| c.to_lowercase().contains("python"))).collect()
     }
 
     fn cwd(&self, pid: u32) -> Option<PathBuf> {
-        self.capture(&self.lsof, &["-a".into(), "-d".into(), "cwd".into(), "-p".into(), pid.to_string(), "-Fn".into()], None)
-            .and_then(|s| s.lines().find_map(|l| l.strip_prefix('n').map(PathBuf::from)))
+        self.capture(&self.lsof, &strings(&["-a", "-d", "cwd", "-p", &pid.to_string(), "-Fn"])).and_then(|s| s.lines().find_map(|l| l.strip_prefix('n').map(PathBuf::from)))
     }
 
     fn handoff_ms(&self) -> u64 {
@@ -291,7 +387,10 @@ pub struct FakeConfig {
     pub run_script: bool,
     pub server_env: HashMap<String, String>,
     pub open_err: Option<String>,
+    pub reply: Option<String>,
     pub close_fails: bool,
+    pub presence: Option<Presence>,
+    pub replace_on_close: Option<u32>,
 }
 
 #[cfg(test)]
@@ -318,7 +417,20 @@ pub struct FakeSys {
 impl FakeSys {
     pub fn new(terminal: Option<Terminal>) -> FakeSys {
         FakeSys {
-            cfg: std::sync::Mutex::new(FakeConfig { terminal, pane: Some("block:1".into()), pane_delay: std::time::Duration::ZERO, pid: Some(4242), pid_delay: std::time::Duration::ZERO, run_script: false, server_env: HashMap::new(), open_err: None, close_fails: false }),
+            cfg: std::sync::Mutex::new(FakeConfig {
+                terminal,
+                pane: Some("block:1".into()),
+                pane_delay: std::time::Duration::ZERO,
+                pid: Some(4242),
+                pid_delay: std::time::Duration::ZERO,
+                run_script: false,
+                server_env: HashMap::new(),
+                open_err: None,
+                reply: None,
+                close_fails: false,
+                presence: None,
+                replace_on_close: None,
+            }),
             procs: std::sync::Mutex::new(HashMap::new()),
             panes: std::sync::Mutex::new(HashMap::new()),
             calls: std::sync::Mutex::new(Vec::new()),
@@ -343,9 +455,7 @@ impl Sys for FakeSys {
         let cfg = self.cfg.lock().unwrap();
         self.calls.lock().unwrap().push(Call { name: name.into(), dir: dir.to_path_buf(), script: script.into(), env: env.clone(), token: token.into() });
         if let Some(e) = cfg.open_err.clone() {
-            let (tx, rx) = channel();
-            let _ = tx.send(Err(e));
-            return Ok(rx);
+            return Err(e);
         }
         if cfg.run_script {
             let mut cmd = Command::new("bash");
@@ -353,47 +463,58 @@ impl Sys for FakeSys {
             for (k, v) in &cfg.server_env {
                 cmd.env(k, v);
             }
-            cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             cmd.spawn().map_err(|e| e.to_string())?;
-        } else {
-            if let Some(pid) = cfg.pid {
-                let path = PathBuf::from(env.get("TMPDIR").cloned().unwrap_or_default()).join("foreman").join(format!("{token}.pid"));
-                let delay = cfg.pid_delay;
-                std::thread::spawn(move || {
-                    std::thread::sleep(delay);
-                    if let Some(dir) = path.parent() {
-                        let _ = std::fs::create_dir_all(dir);
-                    }
-                    let _ = std::fs::write(path, format!("{pid}\n"));
-                });
-            }
+        } else if let Some(pid) = cfg.pid {
+            let path = PathBuf::from(env.get("TMPDIR").cloned().unwrap_or_default()).join("foreman").join(format!("{token}.pid"));
+            let delay = cfg.pid_delay;
+            std::thread::spawn(move || {
+                std::thread::sleep(delay);
+                let _ = std::fs::write(path, format!("{pid}\n"));
+            });
         }
-        if let (Some(pane), Some(pid)) = (cfg.pane.clone(), cfg.pid) {
-            self.panes.lock().unwrap().insert(pane, pid);
+        if let Some(pane) = cfg.pane.clone() {
+            self.panes.lock().unwrap().insert(pane, cfg.pid.unwrap_or_default());
         }
-        let result = Ok(cfg.pane.clone());
+        let result = match (&cfg.reply, &cfg.pane) {
+            (Some(r), _) => Opened::Unknown(r.clone()),
+            (None, Some(p)) => Opened::Pane(p.clone()),
+            (None, None) => Opened::Unknown("the terminal named no pane".into()),
+        };
         let delay = cfg.pane_delay;
         let (tx, rx) = channel();
         std::thread::spawn(move || {
             std::thread::sleep(delay);
-            let _ = tx.send(result);
+            let _ = tx.send((result, Instant::now()));
         });
         Ok(rx)
     }
 
-    fn pane_pid(&self, _terminal: &Terminal, pane: &str) -> Option<u32> {
-        self.panes.lock().unwrap().get(pane).copied()
+    fn pane(&self, _terminal: &Terminal, pane: &str) -> Presence {
+        if let Some(p) = self.cfg.lock().unwrap().presence {
+            return p;
+        }
+        match self.panes.lock().unwrap().get(pane) {
+            Some(pid) => Presence::Here(Some(*pid)),
+            None => Presence::Gone,
+        }
     }
 
-    fn pane_exists(&self, _terminal: &Terminal, pane: &str) -> bool {
-        self.panes.lock().unwrap().contains_key(pane)
-    }
-
-    fn close_pane(&self, _terminal: &Terminal, pane: &str) -> Result<(), String> {
-        if self.cfg.lock().unwrap().close_fails {
+    fn close_pane(&self, _terminal: &Terminal, pane: &str, expect: Option<u32>) -> Result<(), String> {
+        let mut cfg = self.cfg.lock().unwrap();
+        if cfg.close_fails {
             return Err("the terminal refused".into());
         }
-        self.panes.lock().unwrap().remove(pane);
+        let mut panes = self.panes.lock().unwrap();
+        if let Some(new) = cfg.replace_on_close.take() {
+            panes.insert(pane.into(), new);
+        }
+        if let Some(want) = expect
+            && panes.get(pane) != Some(&want)
+        {
+            return Ok(());
+        }
+        panes.remove(pane);
         self.closed.lock().unwrap().push(pane.into());
         Ok(())
     }
@@ -420,5 +541,140 @@ impl Sys for FakeSys {
 
     fn stop_ms(&self) -> u64 {
         self.stop.lock().unwrap().as_millis() as u64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("foreman-sess-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn executable(path: &Path, text: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, text).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_path_buf()
+    }
+
+    fn with(dir: &Path) -> RealSys {
+        RealSys { rex: None, tmux: None, ps: dir.join("ps"), pgrep: dir.join("pgrep"), lsof: dir.join("lsof"), handoff_ms: 100, stop_ms: 100 }
+    }
+
+    #[test]
+    fn the_kit_rex_reply_names_its_block() {
+        let v: serde_json::Value = serde_json::from_str(r#"{"block_ids":["block:7","block:8"]}"#).unwrap();
+        assert_eq!(block_of(&v).as_deref(), Some("block:7"));
+    }
+
+    #[test]
+    fn rex_is_found_from_the_pane_and_targets_its_server() {
+        let dir = temp("rex");
+        let log = dir.join("rex.log");
+        let rex = executable(
+            &dir.join("rex"),
+            &format!(
+                r#"#!/bin/bash
+printf '%s\n' "$*" >> {log}
+args=" $* "
+case "$args" in
+  *" block inspect block:me --json "*) echo '{{"session_id":"session:1","block":{{"block_id":"block:me"}}}}' ;;
+  *" window new "*) echo '{{"block_ids":["block:7"]}}' ;;
+  *" block inspect -s session:1 block:7 "*) echo '{{"block":{{"block_id":"block:7"}}}}' ;;
+  *" block inspect -s session:1 block:gone "*) echo 'Error: block target "block:gone" not found' >&2; exit 3 ;;
+  *" block inspect "*) echo 'Error: the server did not answer' >&2; exit 1 ;;
+  *" block close "*) exit 0 ;;
+  *) exit 9 ;;
+esac
+"#,
+                log = log.display()
+            ),
+        );
+        let sys = RealSys { rex: Some(rex), ..with(&dir) };
+        let env = Env { rex_block: Some("block:me".into()), rex_server: Some("unix:///srv.sock".into()), ..Env::default() };
+        let terminal = sys.find_terminal(&env).expect("a rex terminal");
+        assert_eq!(terminal, Terminal::Rex { server: Some("unix:///srv.sock".into()), session: "session:1".into() });
+        let rx = sys.open_tab(&terminal, "demo orchestrator", &dir, "true", &HashMap::new(), "t").unwrap();
+        assert_eq!(rx.recv().unwrap().0, Opened::Pane("block:7".into()));
+        assert_eq!(sys.pane(&terminal, "block:7"), Presence::Here(None));
+        assert_eq!(sys.pane(&terminal, "block:gone"), Presence::Gone);
+        assert_eq!(sys.pane(&terminal, "block:other"), Presence::Unknown);
+        assert!(sys.close_pane(&terminal, "block:7", None).is_ok());
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert!(calls.lines().all(|l| l.starts_with("-S unix:///srv.sock ")), "{calls}");
+        assert!(calls.contains("window new -s session:1 demo orchestrator"), "{calls}");
+        assert!(calls.contains("block close -s session:1 block:7"), "{calls}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unparsed_rex_reply_is_not_a_refusal() {
+        let dir = temp("rex-odd");
+        let rex = executable(&dir.join("rex"), "#!/bin/bash\necho 'opened'\n");
+        let sys = RealSys { rex: Some(rex), ..with(&dir) };
+        let terminal = Terminal::Rex { server: None, session: "s".into() };
+        let rx = sys.open_tab(&terminal, "demo orchestrator", &dir, "true", &HashMap::new(), "t").unwrap();
+        assert!(matches!(rx.recv().unwrap().0, Opened::Unknown(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_python_loop_processes_count_as_drivers() {
+        let dir = temp("python");
+        executable(&dir.join("pgrep"), "#!/bin/bash\nprintf '11\\n12\\n'\n");
+        executable(&dir.join("ps"), "#!/bin/bash\ncase \"$*\" in *\"-p 11\"*) echo bash ;; *\"-p 12\"*) echo python3.12 ;; esac\n");
+        let sys = with(&dir);
+        assert_eq!(sys.loop_pids(), vec![12]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_handoff_file_already_there_is_never_reused() {
+        let dir = temp("reserve");
+        std::fs::write(dir.join("same.pid"), "999\n").unwrap();
+        let mut names = vec!["fresh".to_string(), "same".to_string()];
+        let (token, path) = reserve(&dir, || names.pop().unwrap()).unwrap();
+        assert_eq!(token, "fresh");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+        assert_eq!(std::fs::read_to_string(dir.join("same.pid")).unwrap(), "999\n");
+        assert_ne!(super::token(), super::token());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore]
+    fn real_tmux_closes_a_pane_only_while_it_holds_the_expected_pid() {
+        let dir = temp("tmux-guard");
+        let socket = dir.join("t.sock");
+        let tmux = |args: &[&str]| Command::new("tmux").arg("-S").arg(&socket).args(args).output().unwrap();
+        assert!(tmux(&["new-session", "-d", "-s", "base", "-x", "80", "-y", "20"]).status.success());
+        let pane = String::from_utf8_lossy(&tmux(&["new-window", "-d", "-n", "w", "-P", "-F", "#{pane_id}", "sleep 300"]).stdout).trim().to_string();
+        let sys = RealSys::new();
+        let terminal = Terminal::Tmux { socket: socket.to_string_lossy().into() };
+        let Presence::Here(Some(first)) = sys.pane(&terminal, &pane) else { panic!("no pane {pane}") };
+        assert!(tmux(&["respawn-pane", "-k", "-t", &pane, "sleep 301"]).status.success());
+        let Presence::Here(Some(second)) = sys.pane(&terminal, &pane) else { panic!("no pane after respawn") };
+        assert_ne!(first, second);
+        assert!(sys.close_pane(&terminal, &pane, Some(first)).is_ok());
+        let kept = sys.pane(&terminal, &pane);
+        assert!(sys.close_pane(&terminal, &pane, Some(second)).is_ok());
+        let closed = sys.pane(&terminal, &pane);
+        let windows = tmux(&["list-windows", "-a", "-F", "#{session_name}:#{window_name}"]);
+        tmux(&["kill-server"]);
+        let after = sys.pane(&terminal, &pane);
+        println!("pane {pane} pid {first} respawned as {second}\nclose expecting {first}: {kept:?}\nclose expecting {second}: {closed:?}\nwindows: {}\nno server: {after:?}", String::from_utf8_lossy(&windows.stdout).trim());
+        assert_eq!(kept, Presence::Here(Some(second)));
+        assert_eq!(closed, Presence::Gone);
+        assert!(windows.status.success());
+        let listed = String::from_utf8_lossy(&windows.stdout).to_string();
+        assert_eq!(listed.lines().count(), 1, "{listed}");
+        assert!(listed.starts_with("base:"), "{listed}");
+        assert_eq!(after, Presence::Gone);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
