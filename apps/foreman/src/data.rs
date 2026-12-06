@@ -357,6 +357,10 @@ impl Project {
         p
     }
 
+    pub fn github_now(&self) -> Option<String> {
+        self.repo.as_deref().filter(|r| r.join(".git").exists()).and_then(origin_of).as_deref().and_then(slug_from_url)
+    }
+
     pub fn refresh(&mut self) {
         let text = fs::read_to_string(self.state_dir.join("loop.log")).unwrap_or_default();
         self.log = text.lines().map(str::to_string).collect();

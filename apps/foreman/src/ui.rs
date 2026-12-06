@@ -29,7 +29,8 @@ fn phase_color(t: &Ticket) -> Color {
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     f.render_widget(Block::new().style(s().bg(BG).fg(TEXT)), f.area());
-    let [top, main, bottom] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(f.area());
+    let rows = bottom_rows(app, f.area().width);
+    let [top, main, bottom] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(rows)]).areas(f.area());
     draw_top(f, app, top);
     if app.projects.is_empty() {
         let text = "No ticket loop has run on this machine yet: no <name>-loop folder with a loop.log was found. Start a loop, or point --state-root at the folder that holds them.";
@@ -77,18 +78,39 @@ fn draw_top(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(Line::from(spans)).style(s().bg(PANEL)), area);
 }
 
-fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
-    let mut spans = Vec::new();
-    for (i, v) in VIEWS.iter().enumerate() {
-        let style = if i == app.view { s().fg(BG).bg(FOCUS).add_modifier(Modifier::BOLD) } else { s().fg(DIM) };
-        spans.push(Span::styled(format!(" {} {} ", i + 1, v), style));
+fn bottom_rows(app: &App, width: u16) -> u16 {
+    if app.pending_stop || app.message.is_empty() || width == 0 {
+        return 1;
     }
+    let need = app.message.chars().count() + 2;
+    need.div_ceil(width as usize).clamp(1, 3) as u16
+}
+
+fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
+    let tab = |i: usize| {
+        let style = if i == app.view { s().fg(BG).bg(FOCUS).add_modifier(Modifier::BOLD) } else { s().fg(DIM) };
+        Span::styled(format!(" {} {} ", i + 1, VIEWS[i]), style)
+    };
+    let all: Vec<Span> = (0..VIEWS.len()).map(tab).collect();
     let (hint, color) = if app.pending_stop {
         (format!("  stop the loop of {}? y/n", app.current().map(|p| p.name.clone()).unwrap_or_default()), LOVE)
     } else if app.message.is_empty() {
         ("  h/l view · j/k move · tab project · S start · X stop · r read again · ? keys · q quit".to_string(), MUTED)
     } else {
         (format!("  {}", app.message), GOLD)
+    };
+    let width = area.width as usize;
+    let need = hint.chars().count();
+    let wide: usize = all.iter().map(|t| t.content.chars().count()).sum();
+    let mut spans = if color == MUTED || wide + need <= width {
+        all
+    } else if VIEWS[app.view].chars().count() + 4 + need <= width {
+        vec![tab(app.view)]
+    } else {
+        let text: Vec<char> = hint.chars().collect();
+        let lines: Vec<Line> = text.chunks(width.max(1)).map(|c| Line::styled(c.iter().collect::<String>(), s().fg(color))).collect();
+        f.render_widget(Paragraph::new(lines).style(s().bg(PANEL)), area);
+        return;
     };
     spans.push(Span::styled(hint, s().fg(color)));
     f.render_widget(Paragraph::new(Line::from(spans)).style(s().bg(PANEL)), area);
@@ -130,7 +152,7 @@ fn draw_overview(f: &mut Frame, app: &App, area: Rect) {
     let [left, right] = split(f, area, 62);
     let waiting = app.waiting();
     let flying = app.in_flight();
-    let need_h = (waiting.len() as u16 + 2).clamp(3, left.height / 2);
+    let need_h = (waiting.len() as u16 + 2).max(3).min(left.height / 2);
     let [a, b] = Layout::vertical([Constraint::Length(need_h + 1), Constraint::Min(0)]).areas(left);
     let busy = app.asking.get(&p.name).is_some_and(|n| *n > 0);
     let source = if busy { "asking GitHub, the list may shrink" } else if p.slug.is_some() { "checked against GitHub" } else { "from the log only" };
@@ -264,13 +286,14 @@ fn draw_config(f: &mut Frame, app: &App, area: Rect) {
 
 fn draw_help(f: &mut Frame) {
     let [area] = Layout::horizontal([Constraint::Length(58)]).flex(Flex::Center).areas(f.area());
-    let [area] = Layout::vertical([Constraint::Length(15)]).flex(Flex::Center).areas(area);
+    let [area] = Layout::vertical([Constraint::Length(16)]).flex(Flex::Center).areas(area);
     f.render_widget(Clear, area);
     let rows = [
         ("1 2 3 4, h l", "Overview, Tickets, Log, Config"),
         ("tab, p", "next project"),
         ("j k, g G", "move, or scroll the log"),
         ("S, X", "start a loop, or stop one started here"),
+        ("o", "open a waiting row's PR, else its issue"),
         ("r", "read the files again and ask GitHub"),
         ("space, e", "Config: change the row"),
         ("s, u", "Config: save, or drop the changes"),

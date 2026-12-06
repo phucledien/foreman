@@ -106,6 +106,7 @@ pub trait Sys: Send + Sync {
     fn cwd(&self, pid: u32) -> Option<PathBuf>;
     fn handoff_ms(&self) -> u64;
     fn stop_ms(&self) -> u64;
+    fn open_url(&self, url: &str) -> Result<(), String>;
 }
 
 pub fn block_of(v: &serde_json::Value) -> Option<String> {
@@ -262,6 +263,7 @@ pub struct RealSys {
     ps: PathBuf,
     pgrep: PathBuf,
     lsof: PathBuf,
+    opener: PathBuf,
     handoff_ms: u64,
     stop_ms: u64,
 }
@@ -274,6 +276,7 @@ impl RealSys {
             ps: fixed("ps", "/bin/ps"),
             pgrep: fixed("pgrep", "/usr/bin/pgrep"),
             lsof: fixed("lsof", "/usr/sbin/lsof"),
+            opener: if cfg!(target_os = "macos") { fixed("open", "/usr/bin/open") } else { which("xdg-open").unwrap_or_else(|| "xdg-open".into()) },
             handoff_ms: 10_000,
             stop_ms: 10_000,
         }
@@ -450,6 +453,15 @@ impl Sys for RealSys {
     fn stop_ms(&self) -> u64 {
         self.stop_ms
     }
+
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        match self.exec(&self.opener, &[url.to_string()]) {
+            Some(r) if r.ok => Ok(()),
+            Some(r) if !r.err.is_empty() => Err(r.err),
+            Some(_) => Err("the opener failed".into()),
+            None => Err("the opener did not run".into()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -474,6 +486,7 @@ pub struct FakeConfig {
     pub refuse: Option<String>,
     pub start_known: bool,
     pub close_fails: bool,
+    pub open_url_fails: bool,
     pub presence: Option<Presence>,
     pub replace_on_close: Option<u32>,
     pub presence_after_close: Option<Presence>,
@@ -497,6 +510,7 @@ pub struct FakeSys {
     pub panes: std::sync::Mutex<HashMap<String, u32>>,
     pub calls: std::sync::Mutex<Vec<Call>>,
     pub closed: std::sync::Mutex<Vec<String>>,
+    pub opened: std::sync::Mutex<Vec<String>>,
     pub handoff: std::sync::Mutex<std::time::Duration>,
     pub stop: std::sync::Mutex<std::time::Duration>,
 }
@@ -518,6 +532,7 @@ impl FakeSys {
                 refuse: None,
                 start_known: true,
                 close_fails: false,
+                open_url_fails: false,
                 presence: None,
                 replace_on_close: None,
                 presence_after_close: None,
@@ -528,6 +543,7 @@ impl FakeSys {
             panes: std::sync::Mutex::new(HashMap::new()),
             calls: std::sync::Mutex::new(Vec::new()),
             closed: std::sync::Mutex::new(Vec::new()),
+            opened: std::sync::Mutex::new(Vec::new()),
             handoff: std::sync::Mutex::new(std::time::Duration::from_millis(150)),
             stop: std::sync::Mutex::new(std::time::Duration::from_millis(150)),
         }
@@ -662,6 +678,14 @@ impl Sys for FakeSys {
     fn stop_ms(&self) -> u64 {
         self.stop.lock().unwrap().as_millis() as u64
     }
+
+    fn open_url(&self, url: &str) -> Result<(), String> {
+        self.opened.lock().unwrap().push(url.into());
+        if self.cfg.lock().unwrap().open_url_fails {
+            return Err("the opener failed".into());
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -683,7 +707,7 @@ mod tests {
     }
 
     fn with(dir: &Path) -> RealSys {
-        RealSys { rex: None, tmux: None, ps: dir.join("ps"), pgrep: dir.join("pgrep"), lsof: dir.join("lsof"), handoff_ms: 100, stop_ms: 100 }
+        RealSys { rex: None, tmux: None, ps: dir.join("ps"), pgrep: dir.join("pgrep"), lsof: dir.join("lsof"), opener: dir.join("open"), handoff_ms: 100, stop_ms: 100 }
     }
 
     #[test]
@@ -879,6 +903,20 @@ esac
         assert!(!found.contains(&decoy.id()) && !found.contains(&other.id()));
         assert_eq!(overview_with_decoys, None);
         assert_eq!(overview_with_dashed, Some(dashed.id()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_opener_gets_the_url_and_its_failure_is_reported() {
+        let dir = temp("opener");
+        let log = dir.join("open.log");
+        executable(&dir.join("open"), &format!("#!/bin/bash\nprintf '%s\\n' \"$*\" >> {}\ncase \"$1\" in *fail*) echo 'no app for it' >&2; exit 1 ;; esac\n", shell_quote(&log.to_string_lossy())));
+        let sys = with(&dir);
+        assert_eq!(sys.open_url("https://github.com/acme/demo/pull/365"), Ok(()));
+        assert_eq!(sys.open_url("https://github.com/acme/fail/issues/7"), Err("no app for it".into()));
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "https://github.com/acme/demo/pull/365\nhttps://github.com/acme/fail/issues/7\n");
+        let gone = RealSys { opener: dir.join("missing"), ..with(&dir) };
+        assert_eq!(gone.open_url("https://github.com/acme/demo/pull/1"), Err("the opener did not run".into()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

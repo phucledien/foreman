@@ -380,6 +380,40 @@ impl App {
         here
     }
 
+    pub fn open_row(&mut self) {
+        if self.view != 0 {
+            self.message = "o opens a row from the Overview".into();
+            return;
+        }
+        let Some(p) = self.current() else {
+            self.message = "no project to open".into();
+            return;
+        };
+        let waiting = self.waiting();
+        let Some(t) = waiting.get(self.row) else {
+            self.message = "o opens a row of Needs you".into();
+            return;
+        };
+        let number = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
+        let path = if number(&t.pr) {
+            format!("pull/{}", t.pr)
+        } else if number(&t.issue) {
+            format!("issues/{}", t.issue)
+        } else {
+            self.message = format!("no PR or issue known for {}", t.id);
+            return;
+        };
+        let Some(slug) = p.github_now() else {
+            self.message = format!("no GitHub repo known for {}", p.name);
+            return;
+        };
+        let url = format!("https://github.com/{slug}/{path}");
+        self.message = match self.sys.open_url(&url) {
+            Ok(()) => format!("opened {url}"),
+            Err(_) => format!("could not open {url}"),
+        };
+    }
+
     pub fn start_and_wait(&mut self) {
         self.start_loop();
         while self.starting.is_some() {
@@ -706,6 +740,7 @@ impl App {
             KeyCode::Char('?') => self.help = true,
             KeyCode::Char('S') => self.start_loop(),
             KeyCode::Char('X') => self.stop_requested(),
+            KeyCode::Char('o') => self.open_row(),
             KeyCode::Char(c @ '1'..='4') => self.set_view(c as usize - '1' as usize),
             KeyCode::Char('l') | KeyCode::Right => self.set_view((self.view + 1) % VIEWS.len()),
             KeyCode::Char('h') | KeyCode::Left => self.set_view((self.view + VIEWS.len() - 1) % VIEWS.len()),
@@ -2137,8 +2172,12 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
     }
 
     fn svg(app: &mut App) -> String {
+        svg_at(app, 110)
+    }
+
+    fn svg_at(app: &mut App, width: u16) -> String {
         use ratatui::style::{Color, Modifier};
-        let mut t = Terminal::new(TestBackend::new(110, 30)).unwrap();
+        let mut t = Terminal::new(TestBackend::new(width, 30)).unwrap();
         t.draw(|f| ui::draw(f, app)).unwrap();
         let b = t.backend().buffer().clone();
         let hex = |c: Color, fallback: &str| match c {
@@ -2165,6 +2204,250 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         }
         out.push_str("</svg>\n");
         out
+    }
+
+    fn git(repo: &Path, args: &[&str]) {
+        let ok = std::process::Command::new("git").arg("-C").arg(repo).args(args).output().unwrap().status.success();
+        assert!(ok, "git {args:?}");
+    }
+
+    const OPEN_LOG: &str = "01:00:00 started TK-132 #363 on feat/paywall (rex:block:1)
+01:28:40 OWNER MERGE TK-132 pr 365 (docs/specs/SPEC-016.md)
+02:00:00 started TK-7 #12 on fix/deck (rex:block:2)
+02:10:00 STALL TK-7: no PR after 2h
+02:20:00 NEED HUMAN TK-9: hands needed
+02:30:00 started TK-140 #370 on fix/flight (rex:block:3)
+";
+
+    fn loaded(dir: &Path, name: &str, origin: &str) -> Project {
+        let repo = dir.join("projects").join(name);
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q"]);
+        git(&repo, &["remote", "add", "origin", origin]);
+        let state = dir.join("tmp").join(format!("{name}-loop"));
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(state.join("loop.log"), OPEN_LOG).unwrap();
+        std::fs::write(state.join("loop-handles.json"), r#"{"h1":{"tid":"TK-140"}}"#).unwrap();
+        Project::load(&state, &dir.join("projects"), &dir.join("config"))
+    }
+
+    fn open_app(tag: &str) -> (PathBuf, App, Arc<FakeSys>) {
+        let dir = temp(tag);
+        let sys = Arc::new(FakeSys::new(Some(rex())));
+        let p = loaded(&dir, "demo", "https://github.com/acme/demo.git");
+        let app = App::with(vec![p], test_env(&dir), sys.clone());
+        (dir, app, sys)
+    }
+
+    fn opened(sys: &FakeSys) -> Vec<String> {
+        sys.opened.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn o_opens_the_pr_of_a_waiting_row_else_its_issue() {
+        let (dir, mut app, sys) = open_app("open-pr-issue");
+        let ids: Vec<String> = app.waiting().iter().map(|t| t.id.clone()).collect();
+        assert_eq!(ids, ["TK-132", "TK-7", "TK-9"]);
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(app.message, "opened https://github.com/acme/demo/pull/365");
+        press_key(&mut app, KeyCode::Char('j'));
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(app.message, "opened https://github.com/acme/demo/issues/12");
+        assert_eq!(opened(&sys), ["https://github.com/acme/demo/pull/365", "https://github.com/acme/demo/issues/12"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn o_on_a_row_with_no_number_calls_no_browser() {
+        let (dir, mut app, sys) = open_app("open-no-number");
+        app.row = 2;
+        press_key(&mut app, KeyCode::Char('o'));
+        assert!(opened(&sys).is_empty());
+        assert_eq!(app.message, "no PR or issue known for TK-9");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn o_with_a_non_github_origin_calls_no_browser() {
+        let dir = temp("open-no-slug");
+        let sys = Arc::new(FakeSys::new(Some(rex())));
+        let p = loaded(&dir, "demo", "https://gitlab.com/acme/demo.git");
+        assert_eq!(p.slug.as_deref(), Some("acme/demo"));
+        assert_eq!(p.github, None);
+        let mut app = App::with(vec![p], test_env(&dir), sys.clone());
+        press_key(&mut app, KeyCode::Char('o'));
+        app.row = 1;
+        press_key(&mut app, KeyCode::Char('o'));
+        assert!(opened(&sys).is_empty());
+        assert_eq!(app.message, "no GitHub repo known for demo");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn o_follows_an_origin_changed_after_start() {
+        let (dir, mut app, sys) = open_app("open-origin-changed");
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(opened(&sys), ["https://github.com/acme/demo/pull/365"]);
+        let repo = app.projects[0].repo.clone().unwrap();
+        git(&repo, &["remote", "set-url", "origin", "https://gitlab.com/acme/demo.git"]);
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(opened(&sys), ["https://github.com/acme/demo/pull/365"]);
+        assert_eq!(app.message, "no GitHub repo known for demo");
+        app.projects[0].refresh();
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(opened(&sys), ["https://github.com/acme/demo/pull/365"]);
+        assert_eq!(app.message, "no GitHub repo known for demo");
+        git(&repo, &["remote", "set-url", "origin", "git@github.com:acme/moved.git"]);
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(opened(&sys), ["https://github.com/acme/demo/pull/365", "https://github.com/acme/moved/pull/365"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn o_reports_a_failed_open() {
+        let (dir, mut app, sys) = open_app("open-fails");
+        sys.cfg.lock().unwrap().open_url_fails = true;
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(app.message, "could not open https://github.com/acme/demo/pull/365");
+        assert_eq!(opened(&sys), ["https://github.com/acme/demo/pull/365"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn o_on_an_in_flight_row_calls_no_browser() {
+        let (dir, mut app, sys) = open_app("open-in-flight");
+        assert_eq!(app.in_flight().iter().map(|t| t.id.clone()).collect::<Vec<_>>(), ["TK-140"]);
+        press_key(&mut app, KeyCode::Char('G'));
+        assert_eq!(app.row, 3);
+        press_key(&mut app, KeyCode::Char('o'));
+        assert!(opened(&sys).is_empty());
+        assert_eq!(app.message, "o opens a row of Needs you");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn o_outside_the_overview_or_with_nothing_waiting_calls_no_browser() {
+        let (dir, mut app, sys) = open_app("open-elsewhere");
+        press_key(&mut app, KeyCode::Char('2'));
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(app.message, "o opens a row from the Overview");
+        press_key(&mut app, KeyCode::Char('1'));
+        app.projects[0].tickets.retain(|t| !t.needs_owner());
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(app.message, "o opens a row of Needs you");
+        let mut none = App::with(Vec::new(), app.env.clone(), sys.clone());
+        press_key(&mut none, KeyCode::Char('o'));
+        assert_eq!(none.message, "no project to open");
+        assert!(opened(&sys).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn o_opens_each_repo_with_its_own_slug_for_the_same_number() {
+        let (dir, mut app, sys) = open_app("open-two-repos");
+        app.projects.push(loaded(&dir, "two", "https://github.com/acme/two"));
+        press_key(&mut app, KeyCode::Char('o'));
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(opened(&sys), ["https://github.com/acme/demo/pull/365", "https://github.com/acme/two/pull/365"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn screen_at(app: &mut App, width: u16) -> String {
+        screen_sized(app, width, 30)
+    }
+
+    fn screen_sized(app: &mut App, width: u16, height: u16) -> String {
+        let mut t = Terminal::new(TestBackend::new(width, height)).unwrap();
+        t.draw(|f| ui::draw(f, app)).unwrap();
+        let b = t.backend().buffer().clone();
+        (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol().to_string()).collect::<String>()).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn the_open_lines_fit_at_80_columns() {
+        let (dir, mut app, sys) = open_app("open-80");
+        sys.cfg.lock().unwrap().open_url_fails = true;
+        press_key(&mut app, KeyCode::Char('o'));
+        let s = screen_at(&mut app, 80);
+        let bottom = s.lines().last().unwrap().to_string();
+        assert!(bottom.contains("could not open https://github.com/acme/demo/pull/365"), "{bottom}");
+        assert!(bottom.contains("1 Overview") && !bottom.contains("2 Tickets"), "{bottom}");
+        app.message.clear();
+        let bottom = screen_at(&mut app, 80).lines().last().unwrap().to_string();
+        assert!(bottom.contains("1 Overview") && bottom.contains("4 Config"), "{bottom}");
+        let long = "could not open https://github.com/an-organization-name/a-rather-long-repository/pull/12345";
+        app.message = long.into();
+        let bottom = screen_at(&mut app, 100).lines().last().unwrap().to_string();
+        assert!(bottom.contains(long) && !bottom.contains("1 Overview"), "{bottom}");
+        let s = screen_at(&mut app, 80);
+        let rows: Vec<&str> = s.lines().collect();
+        let joined: String = rows[rows.len() - 2..].concat();
+        assert!(joined.contains(long), "{joined}");
+        assert!(!joined.contains("1 Overview"), "{joined}");
+        assert!(rows[0].contains("foreman"), "{s}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_open_stays_visible_in_a_short_overview() {
+        let (dir, mut app, _sys) = open_app("open-80x8");
+        let long = "could not open https://github.com/an-organization-name/a-rather-long-repository/pull/12345";
+        app.message = long.into();
+        let s = screen_sized(&mut app, 80, 8);
+        let rows: Vec<&str> = s.lines().collect();
+        assert_eq!(rows.len(), 8);
+        let joined: String = rows[6..].concat();
+        assert!(joined.contains(long), "{s}");
+        assert!(s.contains("Needs you"), "{s}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn screens_for_open() {
+        let shots = std::env::var("FOREMAN_OPEN_SHOTS").ok().map(PathBuf::from);
+        let keep = |name: &str, want: &str, width: u16, app: &mut App| {
+            let s = screen_at(app, width);
+            assert!(s.contains(want), "{name} lacks {want}:\n{s}");
+            if let Some(dir) = &shots {
+                std::fs::create_dir_all(dir).unwrap();
+                std::fs::write(dir.join(format!("{name}.svg")), svg_at(app, width)).unwrap();
+            }
+        };
+        let (dir, mut app, sys) = open_app("shot-open");
+        press_key(&mut app, KeyCode::Char('o'));
+        keep("1-opened-pr", "opened https://github.com/acme/demo/pull/365", 110, &mut app);
+        press_key(&mut app, KeyCode::Char('j'));
+        press_key(&mut app, KeyCode::Char('o'));
+        keep("2-opened-issue", "opened https://github.com/acme/demo/issues/12", 110, &mut app);
+        press_key(&mut app, KeyCode::Char('j'));
+        press_key(&mut app, KeyCode::Char('o'));
+        keep("3-no-number", "no PR or issue known for TK-9", 110, &mut app);
+        press_key(&mut app, KeyCode::Char('j'));
+        press_key(&mut app, KeyCode::Char('o'));
+        keep("4-in-flight-row", "o opens a row of Needs you", 110, &mut app);
+        press_key(&mut app, KeyCode::Char('g'));
+        sys.cfg.lock().unwrap().open_url_fails = true;
+        press_key(&mut app, KeyCode::Char('o'));
+        keep("5-could-not-open", "could not open https://github.com/acme/demo/pull/365", 110, &mut app);
+        keep("8-could-not-open-80-columns", "could not open https://github.com/acme/demo/pull/365", 80, &mut app);
+        let saved = app.message.clone();
+        app.message = "could not open https://github.com/an-organization-name/a-rather-long-repository/pull/12345".into();
+        keep("11-long-url-80-columns", "y/pull/12345", 80, &mut app);
+        app.message = saved;
+        git(app.projects[0].repo.as_deref().unwrap(), &["remote", "set-url", "origin", "https://gitlab.com/acme/demo.git"]);
+        press_key(&mut app, KeyCode::Char('o'));
+        keep("6-no-github-repo", "no GitHub repo known for demo", 110, &mut app);
+        press_key(&mut app, KeyCode::Char('?'));
+        keep("7-keys", "open a waiting row's PR, else its issue", 110, &mut app);
+        press_key(&mut app, KeyCode::Esc);
+        press_key(&mut app, KeyCode::Char('2'));
+        press_key(&mut app, KeyCode::Char('o'));
+        keep("9-outside-overview", "o opens a row from the Overview", 110, &mut app);
+        let mut none = App::with(Vec::new(), app.env.clone(), sys.clone());
+        press_key(&mut none, KeyCode::Char('o'));
+        keep("10-no-project", "no project to open", 110, &mut none);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
