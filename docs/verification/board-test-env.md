@@ -4,6 +4,13 @@ Machine: macOS 27.0.
 
 `scripts/test-board.sh` ran `scripts/board.sh` against its fakes under whatever `BOARD_*` names the caller's shell exported. With the owner's `loop.env` exported (`BOARD_OWNER`, `BOARD_OWNER_KIND`, `BOARD_NUMBER`), the cache file names and the owner lookup no longer matched the fakes and 10 checks failed, so `pr-merge.sh` refused every code PR. The test now unsets every exported `BOARD_*` name before it sets its own.
 
+| Check | How | Result |
+|---|---|---|
+| The board test passes with the caller's board settings set | `BOARD_OWNER=someone BOARD_OWNER_KIND=users BOARD_NUMBER=4 bash scripts/test-board.sh` | pass: exit 0, `failures: 0` (exit 1, `failures: 10` before the change) |
+| The board test passes with no board setting set | `bash scripts/test-board.sh` | pass: exit 0, `failures: 0` |
+| The whole check passes with the same settings set | `BOARD_OWNER=someone BOARD_OWNER_KIND=users BOARD_NUMBER=4 bash scripts/check.sh --all` | pass: exit 0, `check: 0 failed`, every script test ok, `scripts/test.sh` 16 passed |
+| Negative control: the clearing removed | `negctl.sh`, the loop matches `NOT_BOARD_*`, same settings set | red as expected: exit 1, `failures: 10`; green again after the restore |
+
 ## Before the change
 
 Command: BOARD_OWNER=someone BOARD_OWNER_KIND=users BOARD_NUMBER=4 bash scripts/test-board.sh
