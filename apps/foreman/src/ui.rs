@@ -117,6 +117,7 @@ fn driver_line(app: &App, p: &Project) -> Line<'static> {
         DriverState::Other(pid) => line(" ● ", FOAM, format!("driver running (pid {pid})")),
         DriverState::OpenNoDriver => line(" ○ ", GOLD, "orchestrator open, no driver yet".into()),
         DriverState::OpenDriverEnded => line(" ○ ", DIM, "orchestrator open, driver ended".into()),
+        DriverState::OpenUnconfirmed => line(" ? ", GOLD, "orchestrator unconfirmed: no reply".into()),
         DriverState::Ended => line(" ○ ", DIM, "driver ended: LOOP DONE".into()),
         DriverState::NoDriver => line(" ○ ", GOLD, "no driver running for this repo".into()),
         DriverState::Unknown => line(" ? ", DIM, "repo not found, driver not checked".into()),

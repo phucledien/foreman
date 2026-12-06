@@ -71,6 +71,7 @@ pub enum DriverState {
     Other(u32),
     OpenNoDriver,
     OpenDriverEnded,
+    OpenUnconfirmed,
     Ended,
     NoDriver,
     Unknown,
@@ -79,6 +80,7 @@ pub enum DriverState {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Opened {
     Pane(String),
+    Refused(String),
     Unknown(String),
 }
 
@@ -87,6 +89,7 @@ pub type PaneResult = (Opened, Instant);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presence {
     Here(Option<u32>),
+    Exited(u32),
     Gone,
     Unknown,
 }
@@ -120,6 +123,68 @@ pub fn block_of(v: &serde_json::Value) -> Option<String> {
         serde_json::Value::Array(items) => items.iter().find_map(block_of),
         _ => None,
     }
+}
+
+pub fn refused_before_creation(rex: bool, err: &str) -> bool {
+    if rex {
+        err.contains("no Rex server is running at")
+    } else {
+        err.starts_with("error connecting to ") || err.contains("no server running on")
+    }
+}
+
+fn python_options_end(words: &[&str]) -> Option<usize> {
+    let mut i = 0;
+    while let Some(w) = words.get(i) {
+        if *w == "-" || *w == "--" {
+            return None;
+        }
+        if w.starts_with("--") {
+            i += 1;
+            continue;
+        }
+        let Some(flags) = w.strip_prefix('-').filter(|f| !f.is_empty()) else { return Some(i) };
+        let mut skip = 1;
+        for (k, c) in flags.char_indices() {
+            match c {
+                'c' | 'm' => return None,
+                'W' | 'X' => {
+                    if k + 1 == flags.len() {
+                        skip = 2;
+                    }
+                    break;
+                }
+                _ => {}
+            }
+        }
+        i += skip;
+    }
+    None
+}
+
+pub fn runs_loop(args: &str, cwd: Option<&Path>) -> bool {
+    let words: Vec<&str> = args.split(' ').filter(|w| !w.is_empty()).collect();
+    let Some((exe, rest)) = words.split_first() else { return false };
+    let name = Path::new(exe).file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+    if !name.starts_with("python") {
+        return false;
+    }
+    let Some(at) = python_options_end(rest) else { return false };
+    (at..rest.len()).any(|end| {
+        let script = rest[at..=end].join(" ");
+        if script != "run-tickets/loop.py" && !script.ends_with("/run-tickets/loop.py") {
+            return false;
+        }
+        let path = Path::new(&script);
+        let full = if path.is_absolute() { Some(path.to_path_buf()) } else { cwd.map(|c| c.join(path)) };
+        full.is_some_and(|f| f.is_file())
+    })
+}
+
+pub fn listed_blocks(json: &str) -> Option<Vec<String>> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    let blocks = v.get("blocks")?.as_array()?;
+    Some(blocks.iter().filter_map(|b| b.get("block_id")?.as_str().map(str::to_string)).collect())
 }
 
 pub fn tmux_socket(value: &str) -> Option<String> {
@@ -289,7 +354,11 @@ impl Sys for RealSys {
                 }
                 Ok(out) => {
                     let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-                    Opened::Unknown(if err.is_empty() { format!("the terminal ended with {}", out.status) } else { err })
+                    if refused_before_creation(rex, &err) {
+                        Opened::Refused(err)
+                    } else {
+                        Opened::Unknown(if err.is_empty() { format!("the terminal ended with {}", out.status) } else { err })
+                    }
                 }
                 Err(e) => Opened::Unknown(e.to_string()),
             };
@@ -302,9 +371,12 @@ impl Sys for RealSys {
         match terminal {
             Terminal::Rex { server, session } => {
                 let Some(rex) = &self.rex else { return Presence::Unknown };
-                match self.exec(rex, &rex_args(server, &["block", "inspect", "-s", session, pane, "--json"])) {
-                    Some(r) if r.ok => Presence::Here(None),
-                    Some(r) if r.err.contains("not found") || r.out.contains("not found") => Presence::Gone,
+                match self.exec(rex, &rex_args(server, &["block", "ls", "-s", session, "--json"])) {
+                    Some(r) if r.ok => match listed_blocks(&r.out) {
+                        Some(ids) if ids.iter().any(|id| id == pane) => Presence::Here(None),
+                        Some(_) => Presence::Gone,
+                        None => Presence::Unknown,
+                    },
                     _ => Presence::Unknown,
                 }
             }
@@ -314,8 +386,11 @@ impl Sys for RealSys {
                     Some(r) if r.ok => {
                         let row = r.out.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).find(|f| f.first() == Some(&pane));
                         match row {
-                            Some(f) if f.get(2) == Some(&"1") => Presence::Gone,
-                            Some(f) => Presence::Here(f.get(1).and_then(|p| p.parse().ok())),
+                            Some(f) => match (f.get(1).and_then(|p| p.parse().ok()), f.get(2)) {
+                                (Some(pid), Some(&"1")) => Presence::Exited(pid),
+                                (Some(pid), Some(&"0")) => Presence::Here(Some(pid)),
+                                _ => Presence::Unknown,
+                            },
                             None => Presence::Gone,
                         }
                     }
@@ -353,7 +428,7 @@ impl Sys for RealSys {
 
     fn loop_pids(&self) -> Vec<u32> {
         let pids: Vec<u32> = self.capture(&self.pgrep, &strings(&["-f", "run-tickets/loop.py"])).map(|s| s.lines().filter_map(|l| l.trim().parse().ok()).collect()).unwrap_or_default();
-        pids.into_iter().filter(|pid| self.capture(&self.ps, &strings(&["-o", "comm=", "-p", &pid.to_string()])).is_some_and(|c| c.to_lowercase().contains("python"))).collect()
+        pids.into_iter().filter(|pid| self.capture(&self.ps, &strings(&["-o", "args=", "-p", &pid.to_string()])).is_some_and(|args| runs_loop(&args, self.cwd(*pid).as_deref()))).collect()
     }
 
     fn cwd(&self, pid: u32) -> Option<PathBuf> {
@@ -388,9 +463,12 @@ pub struct FakeConfig {
     pub server_env: HashMap<String, String>,
     pub open_err: Option<String>,
     pub reply: Option<String>,
+    pub refuse: Option<String>,
+    pub start_known: bool,
     pub close_fails: bool,
     pub presence: Option<Presence>,
     pub replace_on_close: Option<u32>,
+    pub presence_after_close: Option<Presence>,
 }
 
 #[cfg(test)]
@@ -427,9 +505,12 @@ impl FakeSys {
                 server_env: HashMap::new(),
                 open_err: None,
                 reply: None,
+                refuse: None,
+                start_known: true,
                 close_fails: false,
                 presence: None,
                 replace_on_close: None,
+                presence_after_close: None,
             }),
             procs: std::sync::Mutex::new(HashMap::new()),
             panes: std::sync::Mutex::new(HashMap::new()),
@@ -464,7 +545,11 @@ impl Sys for FakeSys {
                 cmd.env(k, v);
             }
             cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-            cmd.spawn().map_err(|e| e.to_string())?;
+            let child = cmd.spawn().map_err(|e| e.to_string())?;
+            self.procs.lock().unwrap().insert(child.id(), FakeProc { parent: None, start: "Mon Jan  1 00:00:00 2026".into(), cwd: None, loop_pid: false });
+            if let Some(pane) = cfg.pane.clone() {
+                self.panes.lock().unwrap().insert(pane, child.id());
+            }
         } else if let Some(pid) = cfg.pid {
             let path = PathBuf::from(env.get("TMPDIR").cloned().unwrap_or_default()).join("foreman").join(format!("{token}.pid"));
             let delay = cfg.pid_delay;
@@ -473,13 +558,22 @@ impl Sys for FakeSys {
                 let _ = std::fs::write(path, format!("{pid}\n"));
             });
         }
-        if let Some(pane) = cfg.pane.clone() {
+        if let Some(pane) = cfg.pane.clone()
+            && !cfg.run_script
+        {
             self.panes.lock().unwrap().insert(pane, cfg.pid.unwrap_or_default());
         }
-        let result = match (&cfg.reply, &cfg.pane) {
-            (Some(r), _) => Opened::Unknown(r.clone()),
-            (None, Some(p)) => Opened::Pane(p.clone()),
-            (None, None) => Opened::Unknown("the terminal named no pane".into()),
+        if let Some(pid) = cfg.pid
+            && cfg.start_known
+            && !cfg.run_script
+        {
+            self.procs.lock().unwrap().entry(pid).or_insert(FakeProc { parent: None, start: "Mon Jan  1 00:00:00 2026".into(), cwd: None, loop_pid: false });
+        }
+        let result = match (&cfg.refuse, &cfg.reply, &cfg.pane) {
+            (Some(r), _, _) => Opened::Refused(r.clone()),
+            (None, Some(r), _) => Opened::Unknown(r.clone()),
+            (None, None, Some(p)) => Opened::Pane(p.clone()),
+            (None, None, None) => Opened::Unknown("the terminal named no pane".into()),
         };
         let delay = cfg.pane_delay;
         let (tx, rx) = channel();
@@ -515,6 +609,12 @@ impl Sys for FakeSys {
             return Ok(());
         }
         panes.remove(pane);
+        if matches!(cfg.presence, Some(Presence::Exited(_))) {
+            cfg.presence = None;
+        }
+        if let Some(after) = cfg.presence_after_close.take() {
+            cfg.presence = Some(after);
+        }
         self.closed.lock().unwrap().push(pane.into());
         Ok(())
     }
@@ -585,9 +685,9 @@ args=" $* "
 case "$args" in
   *" block inspect block:me --json "*) echo '{{"session_id":"session:1","block":{{"block_id":"block:me"}}}}' ;;
   *" window new "*) echo '{{"block_ids":["block:7"]}}' ;;
-  *" block inspect -s session:1 block:7 "*) echo '{{"block":{{"block_id":"block:7"}}}}' ;;
-  *" block inspect -s session:1 block:gone "*) echo 'Error: block target "block:gone" not found' >&2; exit 3 ;;
-  *" block inspect "*) echo 'Error: the server did not answer' >&2; exit 1 ;;
+  *" block ls -s session:1 --json "*) echo '{{"blocks":[{{"block_id":"block:x"}},{{"block_id":"block:7"}}]}}' ;;
+  *" block ls -s session:2 --json "*) echo 'Error: session target "session:2" not found' >&2; exit 3 ;;
+  *" block ls "*) echo 'not json' ;;
   *" block close "*) exit 0 ;;
   *) exit 9 ;;
 esac
@@ -603,7 +703,10 @@ esac
         assert_eq!(rx.recv().unwrap().0, Opened::Pane("block:7".into()));
         assert_eq!(sys.pane(&terminal, "block:7"), Presence::Here(None));
         assert_eq!(sys.pane(&terminal, "block:gone"), Presence::Gone);
-        assert_eq!(sys.pane(&terminal, "block:other"), Presence::Unknown);
+        let elsewhere = Terminal::Rex { server: Some("unix:///srv.sock".into()), session: "session:2".into() };
+        assert_eq!(sys.pane(&elsewhere, "block:7"), Presence::Unknown);
+        let odd = Terminal::Rex { server: Some("unix:///srv.sock".into()), session: "session:3".into() };
+        assert_eq!(sys.pane(&odd, "block:7"), Presence::Unknown);
         assert!(sys.close_pane(&terminal, "block:7", None).is_ok());
         let calls = std::fs::read_to_string(&log).unwrap();
         assert!(calls.lines().all(|l| l.starts_with("-S unix:///srv.sock ")), "{calls}");
@@ -624,12 +727,106 @@ esac
     }
 
     #[test]
-    fn only_python_loop_processes_count_as_drivers() {
+    fn only_python_running_the_loop_script_counts_as_a_driver() {
         let dir = temp("python");
-        executable(&dir.join("pgrep"), "#!/bin/bash\nprintf '11\\n12\\n'\n");
-        executable(&dir.join("ps"), "#!/bin/bash\ncase \"$*\" in *\"-p 11\"*) echo bash ;; *\"-p 12\"*) echo python3.12 ;; esac\n");
+        let repo = dir.join("repo");
+        for f in [".agents/skills/run-tickets/loop.py", "run-tickets/loop.py", "other.py"] {
+            std::fs::create_dir_all(repo.join(f).parent().unwrap()).unwrap();
+            std::fs::write(repo.join(f), "").unwrap();
+        }
+        let framework = "/opt/homebrew/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python";
+        let rows = [
+            (11, "bash .agents/skills/run-tickets/loop.py".to_string()),
+            (12, format!("{framework} .agents/skills/run-tickets/loop.py")),
+            (13, "python3 -c import time; time.sleep(5) run-tickets/loop.py".to_string()),
+            (14, "python3 other.py run-tickets/loop.py".to_string()),
+            (15, format!("python3 -u {}/.agents/skills/run-tickets/loop.py --once", repo.display())),
+            (16, "python3 missing/run-tickets/loop.py".to_string()),
+            (17, "python3.12 -X dev run-tickets/loop.py".to_string()),
+            (18, "python3 -m run-tickets/loop.py".to_string()),
+            (19, "python3 -W ignore other.py ./run-tickets/loop.py".to_string()),
+        ];
+        let pids: Vec<String> = rows.iter().map(|(p, _)| p.to_string()).collect();
+        executable(&dir.join("pgrep"), &format!("#!/bin/bash\nprintf '%s\\n' {}\n", pids.join(" ")));
+        let cases: String = rows.iter().map(|(p, a)| format!("  *\"-p {p}\") printf '%s\\n' {} ;;\n", shell_quote(a))).collect();
+        executable(&dir.join("ps"), &format!("#!/bin/bash\ncase \"$*\" in\n{cases}esac\n"));
+        executable(&dir.join("lsof"), &format!("#!/bin/bash\nprintf 'p1\\nfcwd\\nn%s\\n' {}\n", shell_quote(&repo.to_string_lossy())));
         let sys = with(&dir);
-        assert_eq!(sys.loop_pids(), vec![12]);
+        let mut found = sys.loop_pids();
+        found.sort();
+        assert_eq!(found, vec![12, 15, 17]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn shell_quote(s: &str) -> String {
+        format!("'{}'", s.replace('\'', "'\\''"))
+    }
+
+    #[test]
+    fn a_terminal_that_refused_before_creating_anything_is_told_apart() {
+        let dir = temp("refusals");
+        let tmux = executable(
+            &dir.join("tmux"),
+            r#"#!/bin/bash
+case "$*" in
+  *"-S /nosock new-window"*) echo 'error connecting to /nosock (No such file or directory)' >&2; exit 1 ;;
+  *"-S /dying new-window"*) echo 'server exited unexpectedly' >&2; exit 1 ;;
+  *"-S /live list-panes"*) printf '%%1 101 1
+%%2 102 0
+%%3 x 0
+' ;;
+  *"-S /gone list-panes"*) echo 'error connecting to /gone (No such file or directory)' >&2; exit 1 ;;
+  *"-S /odd list-panes"*) echo 'lost server' >&2; exit 1 ;;
+esac
+"#,
+        );
+        let rex = executable(
+            &dir.join("rex"),
+            r#"#!/bin/bash
+case "$*" in
+  *"-S unix:///none window new"*) echo 'Error: no Rex server is running at /none.' >&2; exit 4 ;;
+  *"window new"*) echo 'Error: request timed out' >&2; exit 1 ;;
+esac
+"#,
+        );
+        let sys = RealSys { rex: Some(rex), tmux: Some(tmux), ..with(&dir) };
+        let open = |t: &Terminal| sys.open_tab(t, "demo orchestrator", &dir, "true", &HashMap::new(), "t").unwrap().recv().unwrap().0;
+        let tmux_at = |s: &str| Terminal::Tmux { socket: s.into() };
+        let rex_at = |s: &str| Terminal::Rex { server: Some(s.into()), session: "session:1".into() };
+        assert_eq!(open(&tmux_at("/nosock")), Opened::Refused("error connecting to /nosock (No such file or directory)".into()));
+        assert_eq!(open(&tmux_at("/dying")), Opened::Unknown("server exited unexpectedly".into()));
+        assert_eq!(open(&rex_at("unix:///none")), Opened::Refused("Error: no Rex server is running at /none.".into()));
+        assert_eq!(open(&rex_at("unix:///slow")), Opened::Unknown("Error: request timed out".into()));
+        let live = tmux_at("/live");
+        assert_eq!(sys.pane(&live, "%1"), Presence::Exited(101));
+        assert_eq!(sys.pane(&live, "%2"), Presence::Here(Some(102)));
+        assert_eq!(sys.pane(&live, "%3"), Presence::Unknown);
+        assert_eq!(sys.pane(&live, "%9"), Presence::Gone);
+        assert_eq!(sys.pane(&tmux_at("/gone"), "%1"), Presence::Gone);
+        assert_eq!(sys.pane(&tmux_at("/odd"), "%1"), Presence::Unknown);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore]
+    fn real_processes_count_only_when_python_runs_the_loop_script() {
+        let dir = temp("real-python");
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(repo.join(".agents/skills/run-tickets")).unwrap();
+        std::fs::write(repo.join(".agents/skills/run-tickets/loop.py"), "import time\ntime.sleep(30)\n").unwrap();
+        let spawn = |args: &[&str]| Command::new("python3").args(args).current_dir(&repo).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let mut real = spawn(&[".agents/skills/run-tickets/loop.py"]);
+        let mut decoy = spawn(&["-c", "import time; time.sleep(30)", "run-tickets/loop.py"]);
+        let mut other = spawn(&["-c", "import sys, time; time.sleep(30)", ".agents/skills/run-tickets/loop.py"]);
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let found = RealSys::new().loop_pids();
+        for c in [&mut real, &mut decoy, &mut other] {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        println!("loop {} decoy {} other {} found {found:?}", real.id(), decoy.id(), other.id());
+        assert!(found.contains(&real.id()));
+        assert!(!found.contains(&decoy.id()) && !found.contains(&other.id()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -675,6 +872,31 @@ esac
         assert_eq!(listed.lines().count(), 1, "{listed}");
         assert!(listed.starts_with("base:"), "{listed}");
         assert_eq!(after, Presence::Gone);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    #[ignore]
+    fn real_tmux_refusal_and_an_exited_pane_are_told_apart() {
+        let dir = temp("tmux-states");
+        let socket = dir.join("t.sock");
+        let sys = RealSys::new();
+        let missing = Terminal::Tmux { socket: dir.join("none.sock").to_string_lossy().into() };
+        let refused = sys.open_tab(&missing, "demo orchestrator", &dir, "sleep 300", &HashMap::new(), "t").unwrap().recv().unwrap().0;
+        let tmux = |args: &[&str]| Command::new("tmux").arg("-S").arg(&socket).args(args).output().unwrap();
+        assert!(tmux(&["new-session", "-d", "-s", "base", "-x", "80", "-y", "20"]).status.success());
+        assert!(tmux(&["set-option", "-g", "remain-on-exit", "on"]).status.success());
+        let pane = String::from_utf8_lossy(&tmux(&["new-window", "-d", "-n", "w", "-P", "-F", "#{pane_id}", "sleep 1"]).stdout).trim().to_string();
+        let terminal = Terminal::Tmux { socket: socket.to_string_lossy().into() };
+        let running = sys.pane(&terminal, &pane);
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let exited = sys.pane(&terminal, &pane);
+        let Presence::Here(Some(pid)) = running else { panic!("no pane {pane}: {running:?}") };
+        let closed = sys.close_pane(&terminal, &pane, Some(pid)).map(|_| sys.pane(&terminal, &pane));
+        tmux(&["kill-server"]);
+        println!("missing socket: {refused:?}\npane {pane} running: {running:?}\nafter its command exited: {exited:?}\nclosed against pid {pid}: {closed:?}");
+        assert!(matches!(refused, Opened::Refused(ref e) if e.starts_with("error connecting to ")), "{refused:?}");
+        assert_eq!(exited, Presence::Exited(pid));
+        assert_eq!(closed, Ok(Presence::Gone));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

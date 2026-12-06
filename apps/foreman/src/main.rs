@@ -57,6 +57,7 @@ pub struct App {
     pub starting: Option<Starting>,
     pub pending_stop: bool,
     pub ours: Option<u32>,
+    pub live: Option<Live>,
     tx: Sender<(String, HashMap<String, String>)>,
     rx: Receiver<(String, HashMap<String, String>)>,
 }
@@ -89,13 +90,20 @@ fn absolute(path: &Path) -> PathBuf {
 }
 
 fn read_pid(path: &Path, by: std::time::SystemTime) -> Option<u32> {
-    if std::fs::metadata(path).ok()?.modified().ok()? > by {
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut text = String::new();
+    file.read_to_string(&mut text).ok()?;
+    if file.metadata().ok()?.modified().ok()? > by {
         return None;
     }
-    let text = std::fs::read_to_string(path).ok()?;
     let pid = text.trim().parse().ok()?;
     let _ = std::fs::remove_file(path);
     Some(pid)
+}
+
+fn holds(here: Presence, pid: u32) -> bool {
+    here == Presence::Here(None) || here == Presence::Here(Some(pid))
 }
 
 fn config_source(repo: &Path, p: &Project) -> String {
@@ -136,6 +144,7 @@ impl App {
             starting: None,
             pending_stop: false,
             ours: None,
+            live: None,
             tx,
             rx,
         }
@@ -174,6 +183,9 @@ impl App {
             }
             if let Some(pid) = p.driver_pid {
                 return DriverState::Other(pid);
+            }
+            if self.live != Some(Live::Open) {
+                return DriverState::OpenUnconfirmed;
             }
             return if l.ours_seen { DriverState::OpenDriverEnded } else { DriverState::OpenNoDriver };
         }
@@ -312,30 +324,56 @@ impl App {
         if s.pid.is_none() {
             s.pid = read_pid(&s.pid_path, s.written_by);
         }
+        let now = Instant::now();
         let in_time = s.reply.as_ref().filter(|(_, at)| *at <= s.deadline).map(|(o, _)| o.clone());
-        let ready = match &in_time {
-            Some(Opened::Pane(_)) => s.pid.is_some(),
-            Some(Opened::Unknown(_)) => true,
-            None => false,
+        let verified = match (&in_time, s.pid) {
+            (Some(Opened::Pane(pane)), Some(pid)) if now <= s.deadline => sys.start_time(pid).filter(|t| !t.is_empty()).filter(|_| holds(sys.pane(&s.terminal, pane), pid)),
+            _ => None,
         };
-        if !ready && Instant::now() < s.deadline {
+        let ready = verified.is_some() || matches!(in_time, Some(Opened::Unknown(_) | Opened::Refused(_)));
+        if !ready && now < s.deadline {
             return;
         }
         let s = self.starting.take().unwrap();
         let _ = std::fs::remove_file(&s.pid_path);
-        if let (Some(Opened::Pane(pane)), Some(pid)) = (&in_time, s.pid) {
-            let start_time = sys.start_time(pid).unwrap_or_default();
+        if let (Some(Opened::Pane(pane)), Some(pid), Some(start_time)) = (&in_time, s.pid, verified) {
             self.launch = Some(Launch { project: s.project.clone(), terminal: s.terminal, pane: pane.clone(), pid, start_time, config_source: s.config_source, ours_seen: false });
             self.message = format!("started the loop for {}", s.project);
             self.observe();
             return;
         }
+        if let Some(Opened::Refused(e)) = &in_time {
+            self.start_failed = Some(StartFailure { project: s.project.clone(), held: false });
+            self.message = format!("start failed: {e}");
+            return;
+        }
         let held = match &in_time {
-            Some(Opened::Pane(id)) => sys.close_pane(&s.terminal, id, None).is_err() || sys.pane(&s.terminal, id) != Presence::Gone,
+            Some(Opened::Pane(id)) => {
+                let expect = s.pid.filter(|_| matches!(s.terminal, Terminal::Tmux { .. }));
+                sys.close_pane(&s.terminal, id, expect).is_err() || self.settle(&s.terminal, id) != Presence::Gone
+            }
             _ => true,
         };
         self.start_failed = Some(StartFailure { project: s.project.clone(), held });
-        self.message = if held { "start failed: cannot confirm the tab is gone".into() } else { "start failed: no pid within 10 s, the tab is closed".into() };
+        self.message = if held {
+            "start failed: cannot confirm the tab is gone".into()
+        } else if s.pid.is_none() {
+            "start failed: no pid within 10 s, the tab is closed".into()
+        } else {
+            "start failed: no process confirmed, the tab is closed".into()
+        };
+    }
+
+    fn settle(&self, terminal: &Terminal, pane: &str) -> Presence {
+        let mut here = self.sys.pane(terminal, pane);
+        for _ in 0..40 {
+            if !matches!(here, Presence::Here(_) | Presence::Exited(_)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            here = self.sys.pane(terminal, pane);
+        }
+        here
     }
 
     pub fn start_and_wait(&mut self) {
@@ -394,7 +432,12 @@ impl App {
         }
         let mut after = self.sys.pane(&l.terminal, &l.pane);
         for _ in 0..40 {
-            if !matches!(after, Presence::Here(_)) || (tmux && after != Presence::Here(Some(l.pid))) {
+            let ours = match after {
+                Presence::Here(None) => !tmux,
+                Presence::Here(Some(pid)) | Presence::Exited(pid) => pid == l.pid,
+                _ => false,
+            };
+            if !ours {
                 break;
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -402,13 +445,13 @@ impl App {
         }
         match after {
             Presence::Gone => {}
-            Presence::Here(Some(pid)) if tmux && pid != l.pid => {
+            Presence::Here(Some(pid)) | Presence::Exited(pid) if tmux && pid != l.pid => {
                 self.launch = None;
                 self.ours = None;
                 self.message = "cannot confirm the tab this app started: nothing stopped".into();
                 return;
             }
-            Presence::Here(_) => {
+            Presence::Here(_) | Presence::Exited(_) => {
                 self.message = "could not close the tab: it is still open".into();
                 return;
             }
@@ -441,24 +484,25 @@ impl App {
         let here = self.sys.pane(&l.terminal, &l.pane);
         match (&l.terminal, here) {
             (_, Presence::Gone) => Live::Ended,
-            (Terminal::Tmux { .. }, Presence::Here(Some(pid))) if pid != l.pid => Live::Ended,
+            (Terminal::Tmux { .. }, Presence::Here(Some(pid)) | Presence::Exited(pid)) if pid != l.pid => Live::Ended,
+            (Terminal::Tmux { .. }, Presence::Exited(_)) => Live::Open,
             (_, Presence::Here(_)) if self.sys.start_time(l.pid).as_deref() == Some(l.start_time.as_str()) => Live::Open,
             _ => Live::Unknown,
         }
     }
 
     pub fn retire(&mut self) {
-        if let Some(l) = &self.launch
-            && self.launch_state(l) == Live::Ended
-        {
+        self.live = self.launch.as_ref().map(|l| self.launch_state(l));
+        if self.live == Some(Live::Ended) {
             self.launch = None;
             self.ours = None;
+            self.live = None;
         }
     }
 
     pub fn observe(&mut self) {
         self.retire();
-        self.ours = self.launch.as_ref().and_then(|l| self.ours_driver(l));
+        self.ours = self.launch.as_ref().filter(|_| self.live == Some(Live::Open)).and_then(|l| self.ours_driver(l));
         if self.ours.is_some()
             && let Some(l) = &mut self.launch
         {
@@ -1057,9 +1101,8 @@ mod tests {
 
     type Mutate = Box<dyn Fn(&mut Project, &mut session::Env, &mut App, &Arc<FakeSys>)>;
 
-    #[test]
-    fn start_refuses_each_condition_and_opens_nothing() {
-        let cases: Vec<(&str, Mutate, &str)> = vec![
+    fn refusal_cases() -> Vec<(&'static str, Mutate, &'static str)> {
+        vec![
             ("open", Box::new(|p, _, app, sys| {
                 app.launch = Some(launch_for(p));
                 sys.panes.lock().unwrap().insert("block:1".into(), 4242);
@@ -1073,8 +1116,12 @@ mod tests {
             ("board-placeholder", Box::new(|_, env, _, _| env.board_owner = "your-login".into()), "board is not set"),
             ("not-bound", Box::new(|_, env, _, _| env.board_repo = "acme/other".into()), "not the board's repo"),
             ("no-slug", Box::new(|p, _, _, _| p.github = None), "no GitHub repo known"),
-        ];
-        for (tag, mutate, want) in cases {
+        ]
+    }
+
+    #[test]
+    fn start_refuses_each_condition_and_opens_nothing() {
+        for (tag, mutate, want) in refusal_cases() {
             let (dir, mut p, mut env, sys) = scenario(&format!("refuse-{tag}"));
             let mut app = App::with(Vec::new(), env.clone(), sys.clone());
             mutate(&mut p, &mut env, &mut app, &sys);
@@ -1466,6 +1513,123 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_start_the_terminal_refused_before_creating_anything_is_allowed_again() {
+        let (dir, p, env, sys) = scenario("refused-early");
+        sys.cfg.lock().unwrap().refuse = Some("error connecting to /tmp/t.sock (No such file or directory)".into());
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        assert_eq!(app.message, "start failed: error connecting to /tmp/t.sock (No such file or directory)");
+        assert!(app.start_failed.as_ref().is_some_and(|f| !f.held));
+        assert!(app.launch.is_none() && sys.closed.lock().unwrap().is_empty());
+        sys.cfg.lock().unwrap().refuse = None;
+        app.start_and_wait();
+        assert_eq!(sys.calls.lock().unwrap().len(), 2);
+        assert!(app.launch.is_some(), "{}", app.message);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_start_whose_process_cannot_be_looked_up_is_not_published() {
+        let (dir, p, env, sys) = scenario("no-start-time");
+        sys.cfg.lock().unwrap().start_known = false;
+        *sys.handoff.lock().unwrap() = Duration::from_millis(60);
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        assert!(app.launch.is_none(), "an unconfirmed launch was published");
+        assert_eq!(app.message, "start failed: no process confirmed, the tab is closed");
+        assert!(app.start_failed.as_ref().is_some_and(|f| !f.held));
+        assert_eq!(sys.closed.lock().unwrap().as_slice(), ["block:1"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_start_whose_process_and_pane_cannot_be_settled_stays_held() {
+        let (dir, p, env, sys) = scenario("no-start-time-held");
+        {
+            let mut cfg = sys.cfg.lock().unwrap();
+            cfg.start_known = false;
+            cfg.close_fails = true;
+        }
+        *sys.handoff.lock().unwrap() = Duration::from_millis(60);
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        assert!(app.launch.is_none());
+        assert_eq!(app.message, "start failed: cannot confirm the tab is gone");
+        assert!(app.start_failed.as_ref().is_some_and(|f| f.held));
+        app.start_loop();
+        assert_eq!(sys.calls.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_process_seen_before_the_deadline_is_published_with_its_start_time() {
+        let (dir, p, env, sys) = scenario("start-time-late");
+        sys.cfg.lock().unwrap().start_known = false;
+        *sys.handoff.lock().unwrap() = Duration::from_millis(500);
+        let later = sys.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            later.add_proc(4242, None, "Mon Jan  1 00:00:09 2026", None, false);
+        });
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        let launch = app.launch.as_ref().expect("published once the process was seen");
+        assert_eq!(launch.start_time, "Mon Jan  1 00:00:09 2026");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_start_whose_pane_is_not_listed_is_not_published() {
+        let (dir, p, env, sys) = scenario("pane-unlisted");
+        sys.cfg.lock().unwrap().presence = Some(Presence::Unknown);
+        *sys.handoff.lock().unwrap() = Duration::from_millis(60);
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        assert!(app.launch.is_none());
+        assert!(app.start_failed.as_ref().is_some_and(|f| f.held), "{}", app.message);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pid_file_filled_after_the_deadline_is_not_read() {
+        let dir = temp("pid-fill");
+        let path = dir.join("x.pid");
+        std::fs::write(&path, "").unwrap();
+        let by = std::time::SystemTime::now();
+        assert_eq!(read_pid(&path, by + Duration::from_secs(5)), None);
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(&path, "123\n").unwrap();
+        assert_eq!(read_pid(&path, by), None);
+        assert!(path.exists());
+        assert_eq!(read_pid(&path, std::time::SystemTime::now() + Duration::from_secs(5)), Some(123));
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_exited_tmux_pane_that_still_holds_our_pid_is_stopped() {
+        let (dir, mut app, sys) = stop_app("exited-pane", tmux_term());
+        sys.procs.lock().unwrap().remove(&4242);
+        sys.cfg.lock().unwrap().presence = Some(Presence::Exited(4242));
+        press_key(&mut app, KeyCode::Char('r'));
+        assert!(app.launch.is_some(), "an exited pane is not gone");
+        press_key(&mut app, KeyCode::Char('X'));
+        press_key(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.message, "tab closed; no driver of ours was seen");
+        assert_eq!(sys.closed.lock().unwrap().as_slice(), ["%1"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_exited_tmux_pane_with_another_pid_is_retired() {
+        let (dir, mut app, sys) = stop_app("exited-other", tmux_term());
+        sys.cfg.lock().unwrap().presence = Some(Presence::Exited(9999));
+        press_key(&mut app, KeyCode::Char('r'));
+        assert!(app.launch.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn executable(path: &Path, text: &str) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::write(path, text).unwrap();
@@ -1635,6 +1799,7 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         sys.add_proc(4242, None, "Mon Jan  1 00:00:00 2026", None, false);
         let mut app = App::with(vec![p], env, sys.clone());
         app.launch = Some(session::Launch { pane: pane.into(), terminal, ..launch_for(app.current().unwrap()) });
+        app.observe();
         (dir, app, sys)
     }
 
@@ -1760,6 +1925,12 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         app.observe();
         assert_eq!(app.driver_state(app.current().unwrap()), DriverState::OpenDriverEnded);
         assert!(screen(&mut app).contains("orchestrator open, driver ended"));
+        sys.cfg.lock().unwrap().presence = Some(Presence::Unknown);
+        app.observe();
+        assert_eq!(app.driver_state(app.current().unwrap()), DriverState::OpenUnconfirmed);
+        let shown = screen(&mut app);
+        assert!(shown.contains("orchestrator unconfirmed: no reply"), "{shown}");
+        sys.cfg.lock().unwrap().presence = None;
         app.launch = None;
         app.projects[0].driver_pid = Some(777);
         assert_eq!(app.driver_state(app.current().unwrap()), DriverState::Other(777));
@@ -1940,10 +2111,120 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         app.launch = Some(session::Launch { pane: "block:1".into(), ..launch_for(app.current().unwrap()) });
         sys.panes.lock().unwrap().insert("block:1".into(), 4242);
         sys.add_proc(4242, None, "Mon Jan  1 00:00:00 2026", None, false);
+        app.observe();
         sys.cfg.lock().unwrap().close_fails = true;
         press_key(&mut app, KeyCode::Char('X'));
         press_key(&mut app, KeyCode::Char('y'));
         keep("13-stop-close-fails", "could not close the tab: the terminal refused", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut n = 14;
+        let mut next = |name: &str| {
+            let tag = format!("{n}-{name}");
+            n += 1;
+            tag
+        };
+        for (tag, mutate, want) in refusal_cases() {
+            if tag == "not-bound" {
+                continue;
+            }
+            let (dir, mut p, mut env, sys) = scenario(&format!("shot-refuse-{tag}"));
+            let mut app = App::with(Vec::new(), env.clone(), sys.clone());
+            mutate(&mut p, &mut env, &mut app, &sys);
+            app.projects.push(p);
+            app.env = env;
+            app.observe();
+            press_key(&mut app, KeyCode::Char('S'));
+            keep(&next(&format!("start-refused-{tag}")), want, &mut app);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        let started = |tag: &str, set: &dyn Fn(&Arc<FakeSys>)| {
+            let (dir, p, env, sys) = scenario(tag);
+            *sys.handoff.lock().unwrap() = Duration::from_millis(60);
+            set(&sys);
+            let mut app = App::with(vec![p], env, sys.clone());
+            app.start_and_wait();
+            (dir, app, sys)
+        };
+        let (dir, mut app, _) = started("shot-started", &|_| {});
+        keep(&next("started"), "started the loop for demo", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (dir, mut app, _) = started("shot-no-pid", &|sys| sys.cfg.lock().unwrap().pid = None);
+        keep(&next("start-no-pid-tab-closed"), "start failed: no pid within 10 s, the tab is closed", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (dir, mut app, _) = started("shot-unconfirmed", &|sys| sys.cfg.lock().unwrap().start_known = false);
+        keep(&next("start-process-unconfirmed"), "start failed: no process confirmed, the tab is closed", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (dir, mut app, _) = started("shot-refused", &|sys| sys.cfg.lock().unwrap().refuse = Some("error connecting to /tmp/t.sock (No such file or directory)".into()));
+        keep(&next("start-terminal-refused"), "start failed: error connecting to /tmp/t.sock", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (dir, mut app, _) = started("shot-reply-unknown", &|sys| sys.cfg.lock().unwrap().reply = Some("Error: request timed out".into()));
+        keep(&next("start-reply-unknown-held"), "start failed: cannot confirm the tab is gone", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+        let two = |tag: &str| {
+            let (dir, p, env, sys) = scenario(tag);
+            let twin = repo_project(&dir, "twin");
+            let app = App::with(vec![p, twin], env, sys.clone());
+            (dir, app, sys)
+        };
+        let (dir, mut app, _) = two("shot-same-board");
+        app.start_and_wait();
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Char('S'));
+        keep(&next("start-other-project-open"), "demo is starting or open in this run, on the same board", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (dir, mut app, _) = two("shot-held-other");
+        app.start_failed = Some(StartFailure { project: "demo".into(), held: true });
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Char('S'));
+        keep(&next("start-other-project-held"), "start failed for demo: cannot confirm the tab is gone", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (dir, mut app, _) = stop_app("shot-views", rex());
+        press_key(&mut app, KeyCode::Char('2'));
+        press_key(&mut app, KeyCode::Char('S'));
+        keep(&next("start-outside-overview"), "S starts a loop from the Overview", &mut app);
+        press_key(&mut app, KeyCode::Char('X'));
+        keep(&next("stop-outside-overview"), "X stops a loop from the Overview", &mut app);
+        press_key(&mut app, KeyCode::Char('1'));
+        press_key(&mut app, KeyCode::Char('X'));
+        press_key(&mut app, KeyCode::Char('n'));
+        keep(&next("stop-answered-no"), "nothing stopped", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+        let none = temp("shot-none");
+        let mut app = App::with(Vec::new(), test_env(&none), Arc::new(FakeSys::new(Some(rex()))));
+        press_key(&mut app, KeyCode::Char('S'));
+        keep(&next("start-no-project"), "no project to start", &mut app);
+        press_key(&mut app, KeyCode::Char('X'));
+        keep(&next("stop-no-project"), "no project to stop", &mut app);
+        let _ = std::fs::remove_dir_all(&none);
+        let (dir, mut app, sys) = stop_app("shot-ended", rex());
+        sys.add_proc(5000, Some(4242), "Mon Jan  1 00:00:01 2026", None, true);
+        app.observe();
+        let gone = sys.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            gone.procs.lock().unwrap().remove(&5000);
+        });
+        press_key(&mut app, KeyCode::Char('X'));
+        press_key(&mut app, KeyCode::Char('y'));
+        keep(&next("stop-tab-closed-driver-ended"), "tab closed", &mut app);
+        assert_eq!(app.message, "tab closed");
+        let _ = std::fs::remove_dir_all(&dir);
+        let (dir, mut app, sys) = stop_app("shot-still-open", tmux_term());
+        sys.cfg.lock().unwrap().presence = Some(Presence::Here(Some(4242)));
+        press_key(&mut app, KeyCode::Char('X'));
+        press_key(&mut app, KeyCode::Char('y'));
+        keep(&next("stop-still-open"), "could not close the tab: it is still open", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (dir, mut app, sys) = stop_app("shot-no-answer", rex());
+        sys.cfg.lock().unwrap().presence_after_close = Some(Presence::Unknown);
+        press_key(&mut app, KeyCode::Char('X'));
+        press_key(&mut app, KeyCode::Char('y'));
+        keep(&next("stop-no-answer"), "could not close the tab: the terminal did not say it is gone", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (dir, mut app, sys) = stop_app("shot-unconfirmed-line", rex());
+        sys.cfg.lock().unwrap().presence = Some(Presence::Unknown);
+        app.observe();
+        keep(&next("open-unconfirmed"), "orchestrator unconfirmed: no reply", &mut app);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
