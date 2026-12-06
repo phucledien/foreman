@@ -1510,7 +1510,7 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
     #[test]
     fn screens_for_the_pr() {
         let shots = std::env::var("FOREMAN_SHOTS").ok().map(PathBuf::from);
-        let mut keep = |name: &str, want: &str, app: &mut App| {
+        let keep = |name: &str, want: &str, app: &mut App| {
             let s = screen(app);
             assert!(s.contains(want), "{name} lacks {want}:\n{s}");
             if let Some(dir) = &shots {
