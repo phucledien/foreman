@@ -152,7 +152,7 @@ fn draw_overview(f: &mut Frame, app: &App, area: Rect) {
     let [left, right] = split(f, area, 62);
     let waiting = app.waiting();
     let flying = app.in_flight();
-    let need_h = (waiting.len() as u16 + 2).clamp(3, left.height / 2);
+    let need_h = (waiting.len() as u16 + 2).max(3).min(left.height / 2);
     let [a, b] = Layout::vertical([Constraint::Length(need_h + 1), Constraint::Min(0)]).areas(left);
     let busy = app.asking.get(&p.name).is_some_and(|n| *n > 0);
     let source = if busy { "asking GitHub, the list may shrink" } else if p.slug.is_some() { "checked against GitHub" } else { "from the log only" };

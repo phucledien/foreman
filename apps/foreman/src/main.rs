@@ -2293,7 +2293,7 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         press_key(&mut app, KeyCode::Char('o'));
         assert_eq!(opened(&sys), ["https://github.com/acme/demo/pull/365"]);
         assert_eq!(app.message, "no GitHub repo known for demo");
-        press_key(&mut app, KeyCode::Char('r'));
+        app.projects[0].refresh();
         press_key(&mut app, KeyCode::Char('o'));
         assert_eq!(opened(&sys), ["https://github.com/acme/demo/pull/365"]);
         assert_eq!(app.message, "no GitHub repo known for demo");
@@ -2354,7 +2354,11 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
     }
 
     fn screen_at(app: &mut App, width: u16) -> String {
-        let mut t = Terminal::new(TestBackend::new(width, 30)).unwrap();
+        screen_sized(app, width, 30)
+    }
+
+    fn screen_sized(app: &mut App, width: u16, height: u16) -> String {
+        let mut t = Terminal::new(TestBackend::new(width, height)).unwrap();
         t.draw(|f| ui::draw(f, app)).unwrap();
         let b = t.backend().buffer().clone();
         (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol().to_string()).collect::<String>()).collect::<Vec<_>>().join("\n")
@@ -2382,6 +2386,20 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         assert!(joined.contains(long), "{joined}");
         assert!(!joined.contains("1 Overview"), "{joined}");
         assert!(rows[0].contains("foreman"), "{s}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_open_stays_visible_in_a_short_overview() {
+        let (dir, mut app, _sys) = open_app("open-80x8");
+        let long = "could not open https://github.com/an-organization-name/a-rather-long-repository/pull/12345";
+        app.message = long.into();
+        let s = screen_sized(&mut app, 80, 8);
+        let rows: Vec<&str> = s.lines().collect();
+        assert_eq!(rows.len(), 8);
+        let joined: String = rows[6..].concat();
+        assert!(joined.contains(long), "{s}");
+        assert!(s.contains("Needs you"), "{s}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
