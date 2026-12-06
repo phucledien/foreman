@@ -73,7 +73,7 @@ The log said so (`OWNER MERGE`, `NEED HUMAN` or `STALL`) and GitHub says the PR 
 - The Config view names the file only for a loop this app started. For any other driver it says `which file this driver reads is not known`.
 - One driver per repo: `S` refuses while a driver runs for the repo, so stop that loop before starting one from the app.
 - Your copy is whole, not a set of overrides: a later change to the repo's `agents.toml` does not reach it. It is also per machine.
-- Run beside a live loop started from a terminal: it showed that driver, its in-flight tickets and the `not known` Config line. Not yet a loop this app started with `S` against the bound board, so the started loop's live behaviour (the agents on your saved copy and Stop) is shown by the tests only. No agent has been started from a file this app saved.
+- Run beside a live loop started from a terminal (that driver, its in-flight tickets, the `not known` Config line) and, on a separate test repo bound with `FOREMAN_BOARD_REPO=phucledien/foreman-live-test`, a loop this app started with `S`: the agents ran the saved copy's model, `o` opened the waiting PR, and `X` stopped the loop. Not yet beside a live loop on this repo.
 - "In flight" is the tickets in the driver's `loop-handles.json`, read from each entry's `tid`. A driver that saves the ticket id under another name shows none in flight.
 - Model names are free text: the app does not ask a harness which models it has.
 - Permission flags and the per-run environment overrides are not shown.

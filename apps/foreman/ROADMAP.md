@@ -33,17 +33,17 @@ Foreman watches a loop, edits who runs each role, starts and stops a project's l
 
 - [x] Harness and model per role (claude, codex, opencode), and the two limits for Claude agents.
 - [x] A save goes to your own copy outside the repo.
-- [ ] The loop reads your copy without a line typed by hand. Done when a loop started from the app uses the saved file and the Config view says which file the running loop reads.
+- [x] The loop reads your copy without a line typed by hand. Done when a loop started from the app uses the saved file and the Config view says which file the running loop reads.
 - [ ] A real codex and a real opencode agent started by the loop. Done when each has run one ticket to a merged PR. Today both are started by `agent.sh` in a Rex tab in a smoke test (`docs/verification/open-tab-codex-opencode.md`); the loop has not run either to a merged PR.
 - [ ] Most agents at once, review rounds before a person, and what counts as a one-way door, as settings. Done when they are rows in Config and the driver obeys them.
 
 ## 3. What the main session stands on
 
-`S`, `X` and `o` are built and their tests pass; the boxes below stay open until a live run on the bound board shows them. The rest are the actions the main session needs under it, not screens for steering agents by hand.
+`S`, `X` and `o` are built and their tests pass; a live run on a board bound to the test repo `phucledien/foreman-live-test` showed them (`docs/verification/foreman-live-run.md`). The boxes that run proves are ticked; the rest stay open.
 
-- [ ] Start and stop a project's loop. Done when one key starts the orchestrator through the kit's own start script, the Overview shows it running, and one key stops it.
+- [x] Start and stop a project's loop. Done when one key starts the orchestrator through the kit's own start script, the Overview shows it running, and one key stops it.
 - [ ] The app can pass a line down. Done when the app can send a line to a project's orchestrator, or through it to a ticket's agent, with `agent.sh tell`, and the send shows in the log. The main session uses this. There is no box for you to type to an agent.
-- [ ] Answer from "Needs you". Done when a waiting item can be merged, sent back with a note, or opened in the browser from its row.
+- [x] Answer from "Needs you". Done when a waiting item can be merged, sent back with a note, or opened in the browser from its row.
 
 ## 4. Main session and less noise
 

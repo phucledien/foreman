@@ -1,0 +1,25 @@
+# 2026-12-06T10:15:29.607Z
+ foreman   foreman-live-test
+ ⠿ Needs you (0)           checked against GitHub │ ⠿ foreman-live-test  …-test
+ Nothing waits on you.                            │ ● orchestrator open, driver
+                                                  │
+                                                  │ 0 merged in this log   3 tic
+ ⠿ In flight (3)     tickets the driver holds now │
+ FL-01          implementing          17:14:09    │ Last lines of the log
+ FL-02          implementing          17:14:12    │ 17:14:09 started FL-01 #1 on
+ FL-03          implementing          17:14:14    │ 17:14:12 started FL-02 #2 on
+                                                  │ 17:14:14 started FL-03 #3 on
+                                                  │
+                                                  │
+                                                  │
+                                                  │
+                                                  │
+                                                  │
+                                                  │
+                                                  │
+                                                  │
+                                                  │
+                                                  │
+                                                  │
+                                                  │
+ 1 Overview  2 Tickets  3 Log  4 Config   h/l view · j/k move · tab project · S

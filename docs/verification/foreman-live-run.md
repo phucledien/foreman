@@ -6,23 +6,25 @@ Machine: macOS 27.0 (build 26A428), arm64, rustc 1.100.0, cargo 1.100.0.
 
 A real ticket loop was already running for this repo when the run started: state folder `$TMPDIR/foreman-loop`, driver `.agents/skills/run-tickets/loop.py` (python) pid 2243, two tickets in flight (TK-4 and TK-8) and no row waiting on the owner. The app was built from this branch and run in its own detached tmux server (`tmux -S <socket> -f /dev/null new-session -d`), with `REX_SESSION`, `REX_BLOCK`, `REX_SERVER` and `TMUX` unset so it could not open a Rex tab. No desktop input was sent and no window was brought forward.
 
-## What the live run could and could not show
+## What ran, and on which repo
 
-The real loop owns this repo, so `S` refuses with `a driver runs for this repo (pid 2243)` and nothing is opened. A second loop could not be started on the same board without taking work from the running one, and the ticket's Scope says the live run needs a board set up for the bound repo. So the Start, the copy's model, the real browser and the Stop below are a recorded fallback from the app's tests, not a second live run; the Config line and the `S` refusal are live.
+The `S`, `o` and `X` run below was done by the orchestrator session on a separate private test repo, `phucledien/foreman-live-test` (board `phucledien` project 5), not on this repo, so the loop running this repo was never stopped. Foreman ran in its own Rex tab from commit `a33e916`, with `FOREMAN_BOARD_REPO=phucledien/foreman-live-test`, `BOARD_OWNER=phucledien`, `BOARD_OWNER_KIND=users`, `BOARD_NUMBER=5` and `RUN_TICKETS_FLAGS=--dangerously-skip-permissions` (`live-test-repo/00-env.txt`). The orchestrator sent `S`, `o`, `X` and `y` with `rex send`. `o` opened a real browser tab on the owner's machine, with the owner's agreement; the URL read-back timed out, so the owner saw the tab rather than the run reading it back. The raw captures, `ps` output and test loop log are under `live-test-repo/`.
 
-| TK-4 Done when | Evidence | Result |
+Separately, this implementer ran the app in a private tmux server beside the loop already running for this repo, read its driver and the `not known` Config line, and saw `S` refuse; that is "Beside this repo" below.
+
+| TK-4 Done when | Observed in | Result |
 |---|---|---|
-| `S` starting the loop | Live: `S` refused with `a driver runs for this repo (pid 2243)` (shot 2). Success not observed. Fallback: `real_tmux_starts_and_stops_a_loop_on_a_private_server` opens `base:demo orchestrator` on its own tmux server and counts a real python driver under it as ours | refused live; success unverified |
-| The agents run the copy's model | Not observed with a real claude. Fallback: `start_uses_the_owner_copy_for_the_orchestrator_model` runs the real `orchestrator.sh` and `agents.py` with a stand-in `claude`: the copy says `copy-model`, the kit says `repo-model`, and the recorded arguments are `--model copy-model /run-tickets` | unverified |
-| Config naming that copy's exact path, or the not-known line | Live: the loop was not started here, so Config says `which file this driver reads is not known` (shot 3), beside `On screen: your own file, ~/.config/foreman/foreman/agents.toml`. The exact path of a loop started here is not observed; its test is `config_names_each_of_the_three_sources_of_a_loop_started_here` | not known observed live; exact path unverified |
-| `o` brings the browser to that PR | Not observed: `Needs you (0)`, and a person may be using the machine, so no browser was opened. Fallback: `o_opens_the_pr_of_a_waiting_row_else_its_issue` records the URL instead of opening it | unverified |
-| The driver pid before and after Stop | Not observed: this app started no loop, so `X` would have no launch record and stop nothing. Expected for that case, per the Stop contract: `cannot confirm the tab this app started: nothing stopped`, with no close or signal call. Fallback: the real tmux test records our driver pid 84749 under orchestrator 84745, then `X` `y` says `tab closed` and the server lists only `base:zsh` | unverified |
-| The same agent pids alive after Stop | Not observed. The tests cited (`stop_closes_only_that_pane_and_leaves_a_sibling`, `a_driver_of_ours_that_outlives_stop_still_names_its_file`) keep a fake sibling pane and a fake driver, and neither checks an agent pid, so agent survival is unverified. What the code does: `X` closes the tab and never signals the driver or its agents | unverified |
+| `S` starting the loop | [03](foreman-live-run/live-test-repo/03-overview-after-S-3s.txt) and [04](foreman-live-run/live-test-repo/04-overview-after-S-12s.txt) show `orchestrator open, no driv` (cut by the pane width); [06](foreman-live-run/live-test-repo/06-overview-running.txt) shows `orchestrator open, driver` and [09](foreman-live-run/live-test-repo/09-status-running.txt) gives `driver pid 28295`; the bottom line says `started the loop for foreman-live-test` | observed |
+| The agents run the copy's model | [00](foreman-live-run/live-test-repo/00-env.txt) gives the copy `claude-sonnet-5-5` and the kit default `claude-opus-5-5`; [07](foreman-live-run/live-test-repo/07-agents-after-start.txt) shows the orchestrator `27016` and implementers `28455`/`28606`/`29180` all `claude --model claude-sonnet-5-5` | observed |
+| Config naming that copy's exact path, or the not-known line | [05](foreman-live-run/live-test-repo/05-config-after-start.txt) shows `The running loop reads: ~/.config/foreman/foreman-live-test/agents.toml`. Beside this repo, whose loop was not started here, the app showed `which file this driver reads is not known` ([3](foreman-live-run/3-config-not-known.txt)) | observed |
+| `o` brings the browser to that PR | [11](foreman-live-run/live-test-repo/11-overview-needs-you.txt) shows `FL-01 #4 waits for your merge ... AGENTS.md`; [12](foreman-live-run/live-test-repo/12-after-o.txt) ends `opened https://github.com/phucledien/foreman-live-test/pull/4`. The browser read-back in [13](foreman-live-run/live-test-repo/13-browser-url.txt) timed out; the owner saw the tab | observed |
+| The driver pid before and after Stop | [14](foreman-live-run/live-test-repo/14-before-stop.txt) shows driver `28294`/`28295` and orchestrator `27016`; [15](foreman-live-run/live-test-repo/15-stop-prompt.txt) asks `stop the loop of foreman-live-test? y/n`; [16](foreman-live-run/live-test-repo/16-after-y-2s.txt) and [17](foreman-live-run/live-test-repo/17-after-y-14s.txt) say `tab closed`; [18](foreman-live-run/live-test-repo/18-after-stop.txt) no longer lists the driver or the orchestrator | observed |
+| The same agent pids alive after Stop | [18](foreman-live-run/live-test-repo/18-after-stop.txt) lists implementers `28455` and `29180` and reviewers `41770` and `42531` alive with the same start times as [14](foreman-live-run/live-test-repo/14-before-stop.txt) | observed |
 | README and roadmap updated | This PR (see "README and roadmap") | done |
 
-None of the `S`-started items above was observed live. A genuine run needs a prepared board for the bound repo with one ticket waiting on an owner-path PR and one in flight, and no driver for the repo; the running loop that dispatched this ticket owns the repo, and a second loop on the same board would take its work. Because of that, the roadmap boxes "Start and stop a project's loop", "The loop reads your copy without a line typed by hand", "Answer from Needs you" and "Proven beside a real loop" stay open. "Proven beside a real loop" stays open after TK-4 until a full batch is checked against GitHub (ROADMAP group 1).
+This proves `S`, `X` and `o` on a board bound to `phucledien/foreman-live-test`. Because that is a test repo and not a full batch beside this repo, "Proven beside a real loop" stays open (ROADMAP group 1).
 
-## Live run beside the real loop
+## Beside this repo (the loop not started here)
 
 Command:
 
@@ -46,7 +48,7 @@ slate: 6 need you, 0 in flight, no driver
   SL-49 pr #131 needs you: escalate
 ```
 
-The app read the live driver and its two in-flight tickets. The live loop also started this ticket's own implementer with `RUN_TICKETS_CONFIG` set to the owner's copy, and that agent runs `opencode/deepseek-v4.1-flash-free`, the copy's implementer model; the kit's `agents.toml` names `claude`/`claude-opus-5-5` for the implementer. So a live agent reads the copy. This loop was started by the orchestrator, not by `S`, so it does not stand in for the `S`-started check above.
+The app read the live driver and its two in-flight tickets. The live loop also started this ticket's own implementer with `RUN_TICKETS_CONFIG` set to the owner's copy, and that agent runs `opencode/deepseek-v4.1-flash-free`, the copy's implementer model; the kit's `agents.toml` names `claude`/`claude-opus-5-5` for the implementer. So a live agent reads the copy. This loop was started by the orchestrator, not by `S`; it is the beside-this-repo observation, separate from the test-repo `S` run above.
 
 The Overview and the two key results are saved whole:
 
@@ -57,9 +59,9 @@ The Overview and the two key results are saved whole:
 | 3 | [3-config-not-known.txt](foreman-live-run/3-config-not-known.txt) | `which file this driver reads is not known`, and `On screen: your own file, ~/.config/foreman/foreman/agents.toml` |
 | 4 | [4-status.txt](foreman-live-run/4-status.txt) | the text form above |
 
-## Recorded fallback
+## Tests behind the behaviour
 
-The real tmux test starts the loop through the app with `S`, finds the driver under the tab as ours, reads the Overview line, then stops it with `X` and `y` on a private, detached server. The kit's `orchestrator.sh` is replaced by a recorder and its `loop.py` by a `sleep`, so the driver is a real python process but not claude. This shows the app's own Start and Stop bookkeeping, not agent survival: no agent pid is checked.
+The app's own tests still start and stop a loop on a private tmux server and check the copy's model with a stand-in `claude`. They stay green and are the base for the negative control. The real tmux test starts the loop through the app with `S`, finds the driver under the tab as ours, reads the Overview line, then stops it with `X` and `y` on a private, detached server. The kit's `orchestrator.sh` is replaced by a recorder and its `loop.py` by a `sleep`, so the driver is a real python process but not claude. This shows the app's own Start and Stop bookkeeping, not agent survival: no agent pid is checked.
 
 Command: cargo test --manifest-path apps/foreman/Cargo.toml -- --ignored --nocapture --test-threads=1 real_tmux_starts_and_stops
 Exit: 0
@@ -160,14 +162,13 @@ Broke: sed -i.bak '/vars.insert("RUN_TICKETS_CONFIG"/d' apps/foreman/src/main.rs
 
 ## README and roadmap
 
-`apps/foreman/README.md` now says which of `S`, `X` and `o` are built and what each does, that `S` names your saved copy for the tab while the manual export is for a terminal launch, that the app writes a temporary pid handoff file when it starts a loop, and that it has run beside a live loop started from a terminal but not yet a loop it started with `S`. `apps/foreman/ROADMAP.md` moves "nothing in this group is built" to what is built, marks the date it was checked, and leaves these boxes open because this run did not show them on the bound board: "The loop reads your copy without a line typed by hand", "Start and stop a project's loop", "Answer from Needs you", and "Proven beside a real loop".
+`apps/foreman/README.md` now says which of `S`, `X` and `o` are built and what each does, that `S` names your saved copy for the tab while the manual export is for a terminal launch, that the app writes a temporary pid handoff file when it starts a loop, and that it has run beside a live loop started from a terminal and, on a separate test repo bound with `FOREMAN_BOARD_REPO`, a loop it started with `S`. `apps/foreman/ROADMAP.md` ticks "The loop reads your copy without a line typed by hand", "Start and stop a project's loop", and "Answer from Needs you" (opened in the browser from its row), and leaves "The app can pass a line down" and "Proven beside a real loop" open.
 
 ## Not covered, and what a human still has to run
 
-- No real claude agent was started and no real loop was started from the app: the running loop holds the repo, and a second one would take its work from the same board.
-- Agent survival after Stop was not checked with a real agent: no agent was started, and the tests cited keep a fake sibling pane and a fake driver and check no agent pid.
-- No real browser was opened and the `o` key was not pressed against a real waiting row: `Needs you (0)`, and a person may be using the machine.
-- To finish the live run: prepare a board bound to the repo (`FOREMAN_BOARD_REPO`, `BOARD_*`) with one ticket whose PR touches `scripts/`, `.github/` or `.githooks/` (it waits for the owner) and another ticket in flight, stop any driver for the repo, run `cargo run --release` from `apps/foreman`, press `S`, read the agents' model in the tab, press `o` on the waiting row, note the driver pid, press `X` and `y`, and check the driver and agent pids again. Tick those boxes, except "Proven beside a real loop", when it matches. That box stays open until a full batch is checked against GitHub.
+- The `S`, `o` and `X` run was on `phucledien/foreman-live-test`, not on this repo; no loop was started or stopped on this repo, whose driver was left running.
+- The browser URL read-back timed out (`live-test-repo/13-browser-url.txt`); the owner saw the opened tab.
+- "Proven beside a real loop" stays open: the app has not yet run beside a live loop on this repo for a full batch and matched what it showed to GitHub (ROADMAP group 1).
 
 ## Final green run
 
@@ -177,9 +178,9 @@ Output:
 ```text
 
 running 114 tests
-.....iii................................................................i.............. 87/114
+......iii...............................................................i.............. 87/114
 ...........................
-test result: ok. 110 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 3.71s
+test result: ok. 110 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 3.86s
 
 ok   scripts/test-agent-guard.sh
 ok   scripts/test-board.sh

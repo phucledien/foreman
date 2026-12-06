@@ -1,0 +1,63 @@
+# 2026-12-06T10:22:31.283Z
+ foreman   foreman-live-test
+ ⠿ Needs you (0)                                                                 checked against GitHub │ ⠿ foreman-live-test              phucledien/foreman-live-test
+ Nothing waits on you.                                                                                  │ ● orchestrator open, driver pid 28295
+                                                                                                        │
+                                                                                                        │ 0 merged in this log   3 tickets seen
+ ⠿ In flight (3)                                                           tickets the driver holds now │
+ FL-01   #4     review round 1        17:18:17 docs/add-glossary-section-agents                         │ Last lines of the log
+ FL-02   #6     review round 1        17:18:19 feat/hello-sh-takes-shout                                │ 17:14:09 started FL-01 #1 on docs/add-glossary-section-agents
+ FL-03   #5     review round 1        17:18:21 feat/add-goodbye-app                                     │ 17:14:12 started FL-02 #2 on feat/hello-sh-takes-shout (rex:bl
+                                                                                                        │ 17:14:14 started FL-03 #3 on feat/add-goodbye-app (rex:block:0
+                                                                                                        │ 17:18:17 FL-01 review 1 (pr 4)
+                                                                                                        │ 17:18:19 FL-02 review 1 (pr 6)
+                                                                                                        │ 17:18:21 FL-03 review 1 (pr 5)
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+                                                                                                        │
+ 1 Overview  2 Tickets  3 Log  4 Config   h/l view · j/k move · tab project · S start · X stop · r read again · ? keys · q quit
