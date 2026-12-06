@@ -27,3 +27,8 @@ Ticket TK-3 (Open).
 - **The opener.** `open` on macOS (`/usr/bin/open` when it is not on `PATH`), `xdg-open` elsewhere, given the URL as its one argument. A non-zero exit, or an opener that does not run, is a failure: `could not open <url>`.
 - **Copy the spec left open.** A good open says `opened <url>`. `o` outside the Overview says `o opens a row from the Overview`; on an in-flight row, or with no row waiting, `o opens a row of Needs you`; with no project, `no project to open`. None of these calls the browser. The keys list (`?`) has a row for `o`; the bottom hint line is unchanged.
 - **Long status lines stay whole.** When a message does not fit beside the four view tabs, the bottom bar shows only the current view's tab beside it. When it does not fit beside that either, the message stands alone and wraps onto up to three lines, so `could not open <url>` keeps its whole URL at 80 columns.
+
+Ticket TK-2 (Config line).
+
+- **Where the line goes.** It is the first line of the Config view, above the view's own note and the roles, followed by a blank line. It is drawn from the same driver state as the Overview's driver line (`App::config_line`), so the two always agree.
+- **States the spec gives no Config line.** `orchestrator starting`, `orchestrator unconfirmed: no reply`, `orchestrator ended, tab left open` and the states with no launch and no live driver add no line: the Config view shows what it showed before. "Any other live driver" counts with or without a launch, so a driver the app did not start shows `which file this driver reads is not known` too.
