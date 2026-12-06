@@ -72,6 +72,7 @@ pub enum DriverState {
     OpenNoDriver,
     OpenDriverEnded,
     OpenUnconfirmed,
+    OrchestratorExited,
     Ended,
     NoDriver,
     Unknown,
@@ -136,8 +137,11 @@ pub fn refused_before_creation(rex: bool, err: &str) -> bool {
 fn python_options_end(words: &[&str]) -> Option<usize> {
     let mut i = 0;
     while let Some(w) = words.get(i) {
-        if *w == "-" || *w == "--" {
+        if *w == "-" {
             return None;
+        }
+        if *w == "--" {
+            return Some(i + 1);
         }
         if w.starts_with("--") {
             i += 1;
@@ -160,6 +164,11 @@ fn python_options_end(words: &[&str]) -> Option<usize> {
         i += skip;
     }
     None
+}
+
+pub fn repo_driver(sys: &dyn Sys, repo: &Path) -> Option<u32> {
+    let want = [std::path::absolute(repo).ok(), repo.canonicalize().ok()];
+    sys.loop_pids().into_iter().find(|pid| sys.cwd(*pid).is_some_and(|cwd| want.iter().flatten().any(|w| *w == cwd)))
 }
 
 pub fn runs_loop(args: &str, cwd: Option<&Path>) -> bool {
@@ -394,7 +403,7 @@ impl Sys for RealSys {
                             None => Presence::Gone,
                         }
                     }
-                    Some(r) if ["no server running", "No such file or directory", "Connection refused"].iter().any(|s| r.err.contains(s)) => Presence::Gone,
+                    Some(r) if r.err.contains("no server running on") => Presence::Gone,
                     _ => Presence::Unknown,
                 }
             }
@@ -469,6 +478,7 @@ pub struct FakeConfig {
     pub presence: Option<Presence>,
     pub replace_on_close: Option<u32>,
     pub presence_after_close: Option<Presence>,
+    pub exited: bool,
 }
 
 #[cfg(test)]
@@ -511,6 +521,7 @@ impl FakeSys {
                 presence: None,
                 replace_on_close: None,
                 presence_after_close: None,
+                exited: false,
             }),
             procs: std::sync::Mutex::new(HashMap::new()),
             panes: std::sync::Mutex::new(HashMap::new()),
@@ -585,10 +596,12 @@ impl Sys for FakeSys {
     }
 
     fn pane(&self, _terminal: &Terminal, pane: &str) -> Presence {
-        if let Some(p) = self.cfg.lock().unwrap().presence {
+        let cfg = self.cfg.lock().unwrap();
+        if let Some(p) = cfg.presence {
             return p;
         }
         match self.panes.lock().unwrap().get(pane) {
+            Some(pid) if cfg.exited => Presence::Exited(*pid),
             Some(pid) => Presence::Here(Some(*pid)),
             None => Presence::Gone,
         }
@@ -745,6 +758,9 @@ esac
             (17, "python3.12 -X dev run-tickets/loop.py".to_string()),
             (18, "python3 -m run-tickets/loop.py".to_string()),
             (19, "python3 -W ignore other.py ./run-tickets/loop.py".to_string()),
+            (20, "python3 -- .agents/skills/run-tickets/loop.py".to_string()),
+            (21, "python3 - run-tickets/loop.py".to_string()),
+            (22, "python3 -u -- run-tickets/loop.py".to_string()),
         ];
         let pids: Vec<String> = rows.iter().map(|(p, _)| p.to_string()).collect();
         executable(&dir.join("pgrep"), &format!("#!/bin/bash\nprintf '%s\\n' {}\n", pids.join(" ")));
@@ -754,7 +770,7 @@ esac
         let sys = with(&dir);
         let mut found = sys.loop_pids();
         found.sort();
-        assert_eq!(found, vec![12, 15, 17]);
+        assert_eq!(found, vec![12, 15, 17, 20, 22]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -775,7 +791,8 @@ case "$*" in
 %%2 102 0
 %%3 x 0
 ' ;;
-  *"-S /gone list-panes"*) echo 'error connecting to /gone (No such file or directory)' >&2; exit 1 ;;
+  *"-S /moved list-panes"*) echo 'error connecting to /moved (No such file or directory)' >&2; exit 1 ;;
+  *"-S /dead list-panes"*) echo 'no server running on /dead' >&2; exit 1 ;;
   *"-S /odd list-panes"*) echo 'lost server' >&2; exit 1 ;;
 esac
 "#,
@@ -802,8 +819,28 @@ esac
         assert_eq!(sys.pane(&live, "%2"), Presence::Here(Some(102)));
         assert_eq!(sys.pane(&live, "%3"), Presence::Unknown);
         assert_eq!(sys.pane(&live, "%9"), Presence::Gone);
-        assert_eq!(sys.pane(&tmux_at("/gone"), "%1"), Presence::Gone);
+        assert_eq!(sys.pane(&tmux_at("/moved"), "%1"), Presence::Unknown);
+        assert_eq!(sys.pane(&tmux_at("/dead"), "%1"), Presence::Gone);
         assert_eq!(sys.pane(&tmux_at("/odd"), "%1"), Presence::Unknown);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_shared_driver_check_matches_the_repo_and_skips_decoys() {
+        let dir = temp("shared-driver");
+        let repo = dir.join("repo");
+        let other = dir.join("other");
+        for r in [&repo, &other] {
+            std::fs::create_dir_all(r.join(".agents/skills/run-tickets")).unwrap();
+            std::fs::write(r.join(".agents/skills/run-tickets/loop.py"), "").unwrap();
+        }
+        executable(&dir.join("pgrep"), "#!/bin/bash\nprintf '31\\n32\\n33\\n'\n");
+        executable(&dir.join("ps"), "#!/bin/bash\ncase \"$*\" in\n  *\"-p 31\"*) echo 'python3 -c import time run-tickets/loop.py' ;;\n  *\"-p 32\"*) echo 'python3 .agents/skills/run-tickets/loop.py' ;;\n  *\"-p 33\"*) echo 'python3 -- .agents/skills/run-tickets/loop.py' ;;\nesac\n");
+        executable(&dir.join("lsof"), &format!("#!/bin/bash\ncase \"$*\" in\n  *\"-p 32\"*) printf 'n%s\\n' {} ;;\n  *) printf 'n%s\\n' {} ;;\nesac\n", shell_quote(&other.to_string_lossy()), shell_quote(&repo.to_string_lossy())));
+        let sys = with(&dir);
+        assert_eq!(repo_driver(&sys, &repo), Some(33));
+        assert_eq!(repo_driver(&sys, &other), Some(32));
+        assert_eq!(repo_driver(&sys, &dir), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -815,18 +852,26 @@ esac
         std::fs::create_dir_all(repo.join(".agents/skills/run-tickets")).unwrap();
         std::fs::write(repo.join(".agents/skills/run-tickets/loop.py"), "import time\ntime.sleep(30)\n").unwrap();
         let spawn = |args: &[&str]| Command::new("python3").args(args).current_dir(&repo).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-        let mut real = spawn(&[".agents/skills/run-tickets/loop.py"]);
+        let pause = || std::thread::sleep(std::time::Duration::from_millis(500));
         let mut decoy = spawn(&["-c", "import time; time.sleep(30)", "run-tickets/loop.py"]);
         let mut other = spawn(&["-c", "import sys, time; time.sleep(30)", ".agents/skills/run-tickets/loop.py"]);
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        pause();
+        let overview_with_decoys = crate::data::driver_for(&repo);
+        let mut dashed = spawn(&["--", ".agents/skills/run-tickets/loop.py"]);
+        pause();
+        let overview_with_dashed = crate::data::driver_for(&repo);
+        let mut real = spawn(&[".agents/skills/run-tickets/loop.py"]);
+        pause();
         let found = RealSys::new().loop_pids();
-        for c in [&mut real, &mut decoy, &mut other] {
+        for c in [&mut real, &mut decoy, &mut other, &mut dashed] {
             let _ = c.kill();
             let _ = c.wait();
         }
-        println!("loop {} decoy {} other {} found {found:?}", real.id(), decoy.id(), other.id());
-        assert!(found.contains(&real.id()));
+        println!("loop {} dashed {} decoy {} other {} found {found:?}\noverview with decoys only: {overview_with_decoys:?}\noverview with the -- form: {overview_with_dashed:?}", real.id(), dashed.id(), decoy.id(), other.id());
+        assert!(found.contains(&real.id()) && found.contains(&dashed.id()));
         assert!(!found.contains(&decoy.id()) && !found.contains(&other.id()));
+        assert_eq!(overview_with_decoys, None);
+        assert_eq!(overview_with_dashed, Some(dashed.id()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -879,6 +924,7 @@ esac
     fn real_tmux_refusal_and_an_exited_pane_are_told_apart() {
         let dir = temp("tmux-states");
         let socket = dir.join("t.sock");
+        let aside = dir.join("aside.sock");
         let sys = RealSys::new();
         let missing = Terminal::Tmux { socket: dir.join("none.sock").to_string_lossy().into() };
         let refused = sys.open_tab(&missing, "demo orchestrator", &dir, "sleep 300", &HashMap::new(), "t").unwrap().recv().unwrap().0;
@@ -888,15 +934,30 @@ esac
         let pane = String::from_utf8_lossy(&tmux(&["new-window", "-d", "-n", "w", "-P", "-F", "#{pane_id}", "sleep 1"]).stdout).trim().to_string();
         let terminal = Terminal::Tmux { socket: socket.to_string_lossy().into() };
         let running = sys.pane(&terminal, &pane);
+        std::fs::rename(&socket, &aside).unwrap();
+        let moved = sys.pane(&terminal, &pane);
+        std::fs::rename(&aside, &socket).unwrap();
+        let restored = sys.pane(&terminal, &pane);
         std::thread::sleep(std::time::Duration::from_millis(1500));
         let exited = sys.pane(&terminal, &pane);
         let Presence::Here(Some(pid)) = running else { panic!("no pane {pane}: {running:?}") };
+        let wrong = sys.close_pane(&terminal, &pane, Some(pid + 1)).map(|_| sys.pane(&terminal, &pane));
         let closed = sys.close_pane(&terminal, &pane, Some(pid)).map(|_| sys.pane(&terminal, &pane));
-        tmux(&["kill-server"]);
-        println!("missing socket: {refused:?}\npane {pane} running: {running:?}\nafter its command exited: {exited:?}\nclosed against pid {pid}: {closed:?}");
+        let server: u32 = String::from_utf8_lossy(&tmux(&["display-message", "-p", "#{pid}"]).stdout).trim().parse().unwrap();
+        let _ = Command::new("kill").args(["-9", &server.to_string()]).status();
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let killed = sys.pane(&terminal, &pane);
+        let _ = std::fs::remove_file(&socket);
+        let removed = sys.pane(&terminal, &pane);
+        println!("missing socket: {refused:?}\npane {pane} running: {running:?}\nsocket moved aside: {moved:?}\nsocket put back: {restored:?}\nafter its command exited: {exited:?}\nclosed against pid {}: {wrong:?}\nclosed against pid {pid}: {closed:?}\nserver killed, socket left: {killed:?}\nsocket removed: {removed:?}", pid + 1);
         assert!(matches!(refused, Opened::Refused(ref e) if e.starts_with("error connecting to ")), "{refused:?}");
+        assert_eq!(moved, Presence::Unknown);
+        assert_eq!(restored, Presence::Here(Some(pid)));
         assert_eq!(exited, Presence::Exited(pid));
+        assert_eq!(wrong, Ok(Presence::Exited(pid)));
         assert_eq!(closed, Ok(Presence::Gone));
+        assert_eq!(killed, Presence::Gone);
+        assert_eq!(removed, Presence::Unknown);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

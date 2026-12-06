@@ -342,14 +342,8 @@ fn slug_of(url: &str) -> Option<String> {
     (tail.len() == 2).then(|| format!("{}/{}", tail[1], tail[0]))
 }
 
-fn driver_for(repo: &Path) -> Option<u32> {
-    let pids = run("pgrep", &["-f", "run-tickets/loop.py"])?;
-    let want = format!("n{}", repo.to_string_lossy());
-    pids.lines().filter_map(|p| p.trim().parse::<u32>().ok()).find(|pid| {
-        let pid = pid.to_string();
-        run("ps", &["-o", "comm=", "-p", &pid]).is_some_and(|c| c.to_lowercase().contains("python"))
-            && run("lsof", &["-a", "-d", "cwd", "-p", &pid, "-Fn"]).is_some_and(|o| o.lines().any(|l| l == want))
-    })
+pub fn driver_for(repo: &Path) -> Option<u32> {
+    crate::session::repo_driver(&crate::session::RealSys::new(), repo)
 }
 
 impl Project {

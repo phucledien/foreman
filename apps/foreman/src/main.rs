@@ -33,6 +33,7 @@ pub struct Starting {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Live {
     Open,
+    Exited,
     Ended,
     Unknown,
 }
@@ -184,6 +185,9 @@ impl App {
             if let Some(pid) = p.driver_pid {
                 return DriverState::Other(pid);
             }
+            if self.live == Some(Live::Exited) {
+                return DriverState::OrchestratorExited;
+            }
             if self.live != Some(Live::Open) {
                 return DriverState::OpenUnconfirmed;
             }
@@ -230,7 +234,7 @@ impl App {
         self.retire();
         let Some(p) = self.current() else { return };
         let name = p.name.clone();
-        let busy = self.starting.as_ref().map(|s| s.project.clone()).or_else(|| self.launch.as_ref().map(|l| l.project.clone()));
+        let busy = self.starting.as_ref().map(|s| s.project.clone()).or_else(|| self.launch.as_ref().filter(|_| self.live != Some(Live::Exited)).map(|l| l.project.clone()));
         if let Some(other) = busy {
             self.message = if other == name { "the project is starting or open in this run".into() } else { format!("{other} is starting or open in this run, on the same board") };
             return;
@@ -327,7 +331,7 @@ impl App {
         let now = Instant::now();
         let in_time = s.reply.as_ref().filter(|(_, at)| *at <= s.deadline).map(|(o, _)| o.clone());
         let verified = match (&in_time, s.pid) {
-            (Some(Opened::Pane(pane)), Some(pid)) if now <= s.deadline => sys.start_time(pid).filter(|t| !t.is_empty()).filter(|_| holds(sys.pane(&s.terminal, pane), pid)),
+            (Some(Opened::Pane(pane)), Some(pid)) => sys.start_time(pid).filter(|t| !t.is_empty()).filter(|_| holds(sys.pane(&s.terminal, pane), pid)),
             _ => None,
         };
         let ready = verified.is_some() || matches!(in_time, Some(Opened::Unknown(_) | Opened::Refused(_)));
@@ -414,7 +418,7 @@ impl App {
             return;
         };
         match self.launch_state(&l) {
-            Live::Open => {}
+            Live::Open | Live::Exited => {}
             live => {
                 if live == Live::Ended {
                     self.launch = None;
@@ -485,7 +489,7 @@ impl App {
         match (&l.terminal, here) {
             (_, Presence::Gone) => Live::Ended,
             (Terminal::Tmux { .. }, Presence::Here(Some(pid)) | Presence::Exited(pid)) if pid != l.pid => Live::Ended,
-            (Terminal::Tmux { .. }, Presence::Exited(_)) => Live::Open,
+            (Terminal::Tmux { .. }, Presence::Exited(_)) => Live::Exited,
             (_, Presence::Here(_)) if self.sys.start_time(l.pid).as_deref() == Some(l.start_time.as_str()) => Live::Open,
             _ => Live::Unknown,
         }
@@ -511,8 +515,7 @@ impl App {
     }
 
     fn repo_driver(&self, repo: &Path) -> Option<u32> {
-        let want = [Some(absolute(repo)), repo.canonicalize().ok()];
-        self.sys.loop_pids().into_iter().find(|pid| self.sys.cwd(*pid).is_some_and(|cwd| want.iter().flatten().any(|w| *w == cwd)))
+        session::repo_driver(&*self.sys, repo)
     }
 
     fn loop_vars(&self, p: &Project, terminal: &Terminal) -> HashMap<String, String> {
@@ -1607,17 +1610,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn an_exited_tmux_pane_that_still_holds_our_pid_is_stopped() {
-        let (dir, mut app, sys) = stop_app("exited-pane", tmux_term());
+    fn exited_app(tag: &str) -> (PathBuf, App, Arc<FakeSys>) {
+        let (dir, mut app, sys) = stop_app(tag, tmux_term());
         sys.procs.lock().unwrap().remove(&4242);
-        sys.cfg.lock().unwrap().presence = Some(Presence::Exited(4242));
+        sys.cfg.lock().unwrap().exited = true;
         press_key(&mut app, KeyCode::Char('r'));
-        assert!(app.launch.is_some(), "an exited pane is not gone");
+        (dir, app, sys)
+    }
+
+    #[test]
+    fn an_exited_orchestrator_shows_as_ended_and_x_closes_its_retained_pane() {
+        let (dir, mut app, sys) = exited_app("exited-pane");
+        assert!(app.launch.is_some(), "a retained pane is not a missing one");
+        assert_eq!(app.driver_state(app.current().unwrap()), DriverState::OrchestratorExited);
+        let shown = screen(&mut app);
+        assert!(shown.contains("orchestrator ended, tab left open"), "{shown}");
         press_key(&mut app, KeyCode::Char('X'));
         press_key(&mut app, KeyCode::Char('y'));
         assert_eq!(app.message, "tab closed; no driver of ours was seen");
         assert_eq!(sys.closed.lock().unwrap().as_slice(), ["%1"]);
+        assert!(app.launch.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn x_leaves_a_retained_pane_that_no_longer_holds_the_recorded_pid() {
+        let (dir, mut app, sys) = exited_app("exited-replaced");
+        sys.cfg.lock().unwrap().replace_on_close = Some(9999);
+        press_key(&mut app, KeyCode::Char('X'));
+        press_key(&mut app, KeyCode::Char('y'));
+        assert!(sys.closed.lock().unwrap().is_empty());
+        assert_eq!(app.message, "cannot confirm the tab this app started: nothing stopped");
+        assert!(app.launch.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn start_treats_an_exited_orchestrator_as_ended() {
+        let (dir, mut app, sys) = exited_app("exited-start");
+        {
+            let mut cfg = sys.cfg.lock().unwrap();
+            cfg.exited = false;
+            cfg.pane = Some("%2".into());
+            cfg.pid = Some(4343);
+        }
+        sys.panes.lock().unwrap().remove("%1");
+        sys.cfg.lock().unwrap().presence = Some(Presence::Exited(4242));
+        app.start_loop();
+        assert_ne!(app.message, "the project is starting or open in this run");
+        assert_eq!(sys.calls.lock().unwrap().len(), 1, "{}", app.message);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_start_whose_handoffs_arrived_in_time_is_published_after_a_late_poll() {
+        let (dir, p, env, sys) = scenario("late-poll");
+        *sys.handoff.lock().unwrap() = Duration::from_millis(80);
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_loop();
+        let path = app.starting.as_ref().unwrap().pid_path.clone();
+        for _ in 0..50 {
+            if std::fs::read_to_string(&path).is_ok_and(|t| !t.is_empty()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        app.poll_start();
+        assert!(app.starting.is_none());
+        assert!(app.launch.is_some(), "{}", app.message);
+        assert_eq!(app.message, "started the loop for demo");
+        assert!(sys.closed.lock().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2225,6 +2288,9 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         sys.cfg.lock().unwrap().presence = Some(Presence::Unknown);
         app.observe();
         keep(&next("open-unconfirmed"), "orchestrator unconfirmed: no reply", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (dir, mut app, _sys) = exited_app("shot-exited");
+        keep(&next("orchestrator-ended-tab-left-open"), "orchestrator ended, tab left open", &mut app);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
