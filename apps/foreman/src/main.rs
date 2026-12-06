@@ -380,6 +380,40 @@ impl App {
         here
     }
 
+    pub fn open_row(&mut self) {
+        if self.view != 0 {
+            self.message = "o opens a row from the Overview".into();
+            return;
+        }
+        let Some(p) = self.current() else {
+            self.message = "no project to open".into();
+            return;
+        };
+        let waiting = self.waiting();
+        let Some(t) = waiting.get(self.row) else {
+            self.message = "o opens a row of Needs you".into();
+            return;
+        };
+        let number = |n: &str| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit());
+        let path = if number(&t.pr) {
+            format!("pull/{}", t.pr)
+        } else if number(&t.issue) {
+            format!("issues/{}", t.issue)
+        } else {
+            self.message = format!("no PR or issue known for {}", t.id);
+            return;
+        };
+        let Some(slug) = p.github.clone() else {
+            self.message = format!("no GitHub repo known for {}", p.name);
+            return;
+        };
+        let url = format!("https://github.com/{slug}/{path}");
+        self.message = match self.sys.open_url(&url) {
+            Ok(()) => format!("opened {url}"),
+            Err(_) => format!("could not open {url}"),
+        };
+    }
+
     pub fn start_and_wait(&mut self) {
         self.start_loop();
         while self.starting.is_some() {
@@ -706,6 +740,7 @@ impl App {
             KeyCode::Char('?') => self.help = true,
             KeyCode::Char('S') => self.start_loop(),
             KeyCode::Char('X') => self.stop_requested(),
+            KeyCode::Char('o') => self.open_row(),
             KeyCode::Char(c @ '1'..='4') => self.set_view(c as usize - '1' as usize),
             KeyCode::Char('l') | KeyCode::Right => self.set_view((self.view + 1) % VIEWS.len()),
             KeyCode::Char('h') | KeyCode::Left => self.set_view((self.view + VIEWS.len() - 1) % VIEWS.len()),
@@ -2165,6 +2200,158 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         }
         out.push_str("</svg>\n");
         out
+    }
+
+    fn open_app(tag: &str) -> (PathBuf, App, Arc<FakeSys>) {
+        let (dir, p, env, sys) = scenario(tag);
+        let lines: Vec<String> = [
+            "01:00:00 started TK-132 #363 on feat/paywall (rex:block:1)",
+            "01:28:40 OWNER MERGE TK-132 pr 365 (docs/specs/SPEC-016.md)",
+            "02:00:00 started TK-7 #12 on fix/deck (rex:block:2)",
+            "02:10:00 STALL TK-7: no PR after 2h",
+            "02:20:00 NEED HUMAN TK-9: hands needed",
+            "02:30:00 started TK-140 #370 on fix/flight (rex:block:3)",
+        ]
+        .iter()
+        .map(|l| l.to_string())
+        .collect();
+        let mut app = App::with(vec![p], env, sys.clone());
+        let (tickets, _) = data::parse_log(&lines);
+        app.projects[0].log = lines;
+        app.projects[0].tickets = tickets;
+        app.projects[0].in_handles = vec!["TK-140".into()];
+        (dir, app, sys)
+    }
+
+    fn opened(sys: &FakeSys) -> Vec<String> {
+        sys.opened.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn o_opens_the_pr_of_a_waiting_row_else_its_issue() {
+        let (dir, mut app, sys) = open_app("open-pr-issue");
+        let ids: Vec<String> = app.waiting().iter().map(|t| t.id.clone()).collect();
+        assert_eq!(ids, ["TK-132", "TK-7", "TK-9"]);
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(app.message, "opened https://github.com/acme/demo/pull/365");
+        press_key(&mut app, KeyCode::Char('j'));
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(app.message, "opened https://github.com/acme/demo/issues/12");
+        assert_eq!(opened(&sys), ["https://github.com/acme/demo/pull/365", "https://github.com/acme/demo/issues/12"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn o_on_a_row_with_no_number_calls_no_browser() {
+        let (dir, mut app, sys) = open_app("open-no-number");
+        app.row = 2;
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(app.message, "no PR or issue known for TK-9");
+        assert!(opened(&sys).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn o_with_a_non_github_origin_calls_no_browser() {
+        let (dir, mut app, sys) = open_app("open-no-slug");
+        app.projects[0].slug = Some("acme/demo".into());
+        app.projects[0].github = None;
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(app.message, "no GitHub repo known for demo");
+        app.row = 1;
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(app.message, "no GitHub repo known for demo");
+        assert!(opened(&sys).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn o_reports_a_failed_open() {
+        let (dir, mut app, sys) = open_app("open-fails");
+        sys.cfg.lock().unwrap().open_url_fails = true;
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(app.message, "could not open https://github.com/acme/demo/pull/365");
+        assert_eq!(opened(&sys), ["https://github.com/acme/demo/pull/365"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn o_on_an_in_flight_row_calls_no_browser() {
+        let (dir, mut app, sys) = open_app("open-in-flight");
+        assert_eq!(app.in_flight().iter().map(|t| t.id.clone()).collect::<Vec<_>>(), ["TK-140"]);
+        press_key(&mut app, KeyCode::Char('G'));
+        assert_eq!(app.row, 3);
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(app.message, "o opens a row of Needs you");
+        assert!(opened(&sys).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn o_outside_the_overview_or_with_nothing_waiting_calls_no_browser() {
+        let (dir, mut app, sys) = open_app("open-elsewhere");
+        press_key(&mut app, KeyCode::Char('2'));
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(app.message, "o opens a row from the Overview");
+        press_key(&mut app, KeyCode::Char('1'));
+        app.projects[0].tickets.retain(|t| !t.needs_owner());
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(app.message, "o opens a row of Needs you");
+        let mut none = App::with(Vec::new(), app.env.clone(), sys.clone());
+        press_key(&mut none, KeyCode::Char('o'));
+        assert_eq!(none.message, "no project to open");
+        assert!(opened(&sys).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn o_opens_each_repo_with_its_own_slug_for_the_same_number() {
+        let (dir, mut app, sys) = open_app("open-two-repos");
+        let mut two = repo_project(&dir, "two");
+        two.github = Some("acme/two".into());
+        two.slug = Some("acme/two".into());
+        two.tickets = app.projects[0].tickets.clone();
+        app.projects.push(two);
+        press_key(&mut app, KeyCode::Char('o'));
+        press_key(&mut app, KeyCode::Tab);
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(opened(&sys), ["https://github.com/acme/demo/pull/365", "https://github.com/acme/two/pull/365"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn screens_for_open() {
+        let shots = std::env::var("FOREMAN_OPEN_SHOTS").ok().map(PathBuf::from);
+        let keep = |name: &str, want: &str, app: &mut App| {
+            let s = screen(app);
+            assert!(s.contains(want), "{name} lacks {want}:\n{s}");
+            if let Some(dir) = &shots {
+                std::fs::create_dir_all(dir).unwrap();
+                std::fs::write(dir.join(format!("{name}.svg")), svg(app)).unwrap();
+            }
+        };
+        let (dir, mut app, sys) = open_app("shot-open");
+        press_key(&mut app, KeyCode::Char('o'));
+        keep("1-opened-pr", "opened https://github.com/acme/demo/pull/365", &mut app);
+        press_key(&mut app, KeyCode::Char('j'));
+        press_key(&mut app, KeyCode::Char('o'));
+        keep("2-opened-issue", "opened https://github.com/acme/demo/issues/12", &mut app);
+        press_key(&mut app, KeyCode::Char('j'));
+        press_key(&mut app, KeyCode::Char('o'));
+        keep("3-no-number", "no PR or issue known for TK-9", &mut app);
+        press_key(&mut app, KeyCode::Char('j'));
+        press_key(&mut app, KeyCode::Char('o'));
+        keep("4-in-flight-row", "o opens a row of Needs you", &mut app);
+        press_key(&mut app, KeyCode::Char('g'));
+        sys.cfg.lock().unwrap().open_url_fails = true;
+        press_key(&mut app, KeyCode::Char('o'));
+        keep("5-could-not-open", "could not open https://github.com/acme/demo/pull/365", &mut app);
+        app.projects[0].github = None;
+        press_key(&mut app, KeyCode::Char('o'));
+        keep("6-no-github-repo", "no GitHub repo known for demo", &mut app);
+        press_key(&mut app, KeyCode::Char('?'));
+        keep("7-keys", "open a waiting row's PR, else its issue", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

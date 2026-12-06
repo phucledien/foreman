@@ -264,13 +264,14 @@ fn draw_config(f: &mut Frame, app: &App, area: Rect) {
 
 fn draw_help(f: &mut Frame) {
     let [area] = Layout::horizontal([Constraint::Length(58)]).flex(Flex::Center).areas(f.area());
-    let [area] = Layout::vertical([Constraint::Length(15)]).flex(Flex::Center).areas(area);
+    let [area] = Layout::vertical([Constraint::Length(16)]).flex(Flex::Center).areas(area);
     f.render_widget(Clear, area);
     let rows = [
         ("1 2 3 4, h l", "Overview, Tickets, Log, Config"),
         ("tab, p", "next project"),
         ("j k, g G", "move, or scroll the log"),
         ("S, X", "start a loop, or stop one started here"),
+        ("o", "open a waiting row's PR, else its issue"),
         ("r", "read the files again and ask GitHub"),
         ("space, e", "Config: change the row"),
         ("s, u", "Config: save, or drop the changes"),
