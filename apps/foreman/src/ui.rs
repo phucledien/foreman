@@ -177,7 +177,7 @@ fn draw_overview(f: &mut Frame, app: &App, area: Rect) {
     }
     f.render_widget(Paragraph::new(lines), body);
     let body = pane(f, b, &format!("In flight ({})", flying.len()), "tickets the driver holds now");
-    let mut lines: Vec<Line> = flying.iter().enumerate().map(|(i, t)| ticket_line(t, crate::settled_as(app.pr_state.get(&p.name), t), app.row == waiting.len() + i, body.width)).collect();
+    let mut lines: Vec<Line> = flying.iter().enumerate().map(|(i, t)| ticket_line(t, None, app.row == waiting.len() + i, body.width)).collect();
     if lines.is_empty() {
         lines.push(Line::styled(" No ticket is in flight.", s().fg(DIM)));
     }

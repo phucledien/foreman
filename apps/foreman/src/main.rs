@@ -70,7 +70,7 @@ pub fn settled(known: Option<&HashMap<String, String>>, t: &data::Ticket) -> boo
 }
 
 pub fn settled_as(known: Option<&HashMap<String, String>>, t: &data::Ticket) -> Option<&'static str> {
-    if !settled(known, t) {
+    if t.phase == data::Phase::Merged || !settled(known, t) {
         return None;
     }
     let merged = t.github_key().and_then(|k| known.and_then(|m| m.get(&k))).is_some_and(|s| s == "merged");
@@ -722,7 +722,7 @@ impl App {
                 continue;
             }
             self.asked.insert(p.name.clone(), all);
-            let keys: Vec<String> = live.iter().filter(|t| !settled(known, t)).filter_map(|t| t.github_key()).collect();
+            let keys: Vec<String> = live.iter().filter_map(|t| t.github_key()).filter(|k| known.and_then(|m| m.get(k)).is_none_or(|s| s != "merged")).collect();
             if keys.is_empty() {
                 continue;
             }
@@ -3040,7 +3040,7 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
     }
 
     #[test]
-    fn a_settled_answer_is_not_asked_again_and_a_missing_one_is() {
+    fn a_merged_answer_is_not_asked_again_and_a_closed_or_missing_one_is() {
         let (dir, mut app, sys) = settled_app("settled-again");
         answer(&sys);
         ask_and_wait(&mut app);
@@ -3048,7 +3048,70 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         ask_and_wait(&mut app);
         let mut asked = sys.asked.lock().unwrap().clone();
         asked.sort();
-        assert_eq!(asked, ["repos/acme/demo/pulls/34", "search/issues?q=repo:acme/demo+is:issue+in:title+TK-10"]);
+        assert_eq!(
+            asked,
+            [
+                "repos/acme/demo/pulls/25",
+                "repos/acme/demo/pulls/34",
+                "search/issues?q=repo:acme/demo+is:issue+in:title+TK-10",
+                "search/issues?q=repo:acme/demo+is:issue+in:title+TK-3",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reopened_pr_or_issue_goes_back_to_its_log_state() {
+        let (dir, mut app, sys) = settled_app("settled-reopen");
+        answer(&sys);
+        ask_and_wait(&mut app);
+        press_key(&mut app, KeyCode::Char('2'));
+        let s = screen(&mut app);
+        assert!(row(&s, "TK-1").contains("#25    closed "), "{s}");
+        assert!(row(&s, "TK-3").contains("closed "), "{s}");
+        {
+            let mut gh = sys.github.lock().unwrap();
+            gh.insert("repos/acme/demo/pulls/25".into(), "open".into());
+            gh.insert("search/issues?q=repo:acme/demo+is:issue+in:title+TK-3".into(), "open".into());
+        }
+        ask_and_wait(&mut app);
+        let s = screen(&mut app);
+        assert!(row(&s, "TK-1").contains("#25    needs you "), "{s}");
+        assert!(row(&s, "TK-3").contains("seen "), "{s}");
+        assert_eq!(row_color(&mut app, "TK-3"), crate::theme::TEXT);
+        let ids: Vec<String> = app.waiting().iter().map(|t| t.id.clone()).collect();
+        assert_eq!(ids, ["TK-1"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_merged_line_in_the_log_wins_over_an_older_closed_answer() {
+        let (dir, mut app, sys) = settled_app("settled-log-merge");
+        answer(&sys);
+        ask_and_wait(&mut app);
+        press_key(&mut app, KeyCode::Char('2'));
+        assert!(row(&screen(&mut app), "TK-1").contains("#25    closed "));
+        let p = &mut app.projects[0];
+        p.log.push("05:00:00 MERGED TK-1 pr 25".into());
+        let (tickets, _) = data::parse_log(&p.log);
+        p.tickets = tickets;
+        let s = screen(&mut app);
+        assert!(row(&s, "TK-1").contains("#25    merged ") && row(&s, "TK-1").contains("05:00:00"), "{s}");
+        assert_eq!(row_color(&mut app, "TK-1"), crate::theme::TEXT);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_overview_in_flight_rows_keep_the_driver_label() {
+        let (dir, mut app, sys) = settled_app("settled-flight");
+        answer(&sys);
+        sys.github.lock().unwrap().insert("repos/acme/demo/pulls/34".into(), "merged".into());
+        ask_and_wait(&mut app);
+        let s = screen(&mut app);
+        assert!(s.contains("In flight (1)"), "{s}");
+        assert!(row(&s, "TK-12").contains("review round 2"), "{s}");
+        press_key(&mut app, KeyCode::Char('2'));
+        assert!(row(&screen(&mut app), "TK-12").contains("#34    merged "));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3083,6 +3146,14 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         keep("2-tickets-after", "#25    closed", &mut app);
         press_key(&mut app, KeyCode::Char('1'));
         keep("3-overview-after", "Needs you (0)", &mut app);
+        {
+            let mut gh = sys.github.lock().unwrap();
+            gh.insert("repos/acme/demo/pulls/25".into(), "open".into());
+            gh.insert("search/issues?q=repo:acme/demo+is:issue+in:title+TK-3".into(), "open".into());
+        }
+        ask_and_wait(&mut app);
+        press_key(&mut app, KeyCode::Char('2'));
+        keep("4-tickets-reopened", "#25    needs you", &mut app);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
