@@ -403,7 +403,6 @@ impl Sys for RealSys {
                             None => Presence::Gone,
                         }
                     }
-                    Some(r) if r.err.contains("no server running on") => Presence::Gone,
                     _ => Presence::Unknown,
                 }
             }
@@ -479,6 +478,7 @@ pub struct FakeConfig {
     pub replace_on_close: Option<u32>,
     pub presence_after_close: Option<Presence>,
     pub exited: bool,
+    pub ps_down: bool,
 }
 
 #[cfg(test)]
@@ -522,6 +522,7 @@ impl FakeSys {
                 replace_on_close: None,
                 presence_after_close: None,
                 exited: false,
+                ps_down: false,
             }),
             procs: std::sync::Mutex::new(HashMap::new()),
             panes: std::sync::Mutex::new(HashMap::new()),
@@ -633,6 +634,12 @@ impl Sys for FakeSys {
     }
 
     fn start_time(&self, pid: u32) -> Option<String> {
+        if self.cfg.lock().unwrap().ps_down {
+            return None;
+        }
+        if pid == std::process::id() {
+            return Some("Mon Jan  1 00:00:00 2026".into());
+        }
         self.procs.lock().unwrap().get(&pid).map(|p| p.start.clone())
     }
 
@@ -820,7 +827,7 @@ esac
         assert_eq!(sys.pane(&live, "%3"), Presence::Unknown);
         assert_eq!(sys.pane(&live, "%9"), Presence::Gone);
         assert_eq!(sys.pane(&tmux_at("/moved"), "%1"), Presence::Unknown);
-        assert_eq!(sys.pane(&tmux_at("/dead"), "%1"), Presence::Gone);
+        assert_eq!(sys.pane(&tmux_at("/dead"), "%1"), Presence::Unknown);
         assert_eq!(sys.pane(&tmux_at("/odd"), "%1"), Presence::Unknown);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -916,7 +923,7 @@ esac
         let listed = String::from_utf8_lossy(&windows.stdout).to_string();
         assert_eq!(listed.lines().count(), 1, "{listed}");
         assert!(listed.starts_with("base:"), "{listed}");
-        assert_eq!(after, Presence::Gone);
+        assert_eq!(after, Presence::Unknown);
         let _ = std::fs::remove_dir_all(&dir);
     }
     #[test]
@@ -936,6 +943,12 @@ esac
         let running = sys.pane(&terminal, &pane);
         std::fs::rename(&socket, &aside).unwrap();
         let moved = sys.pane(&terminal, &pane);
+        let stale = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        drop(stale);
+        let stale_socket = sys.pane(&terminal, &pane);
+        let stale_err = String::from_utf8_lossy(&tmux(&["list-panes", "-a"]).stderr).trim().to_string();
+        let live_aside = sys.pane(&Terminal::Tmux { socket: aside.to_string_lossy().into() }, &pane);
+        std::fs::remove_file(&socket).unwrap();
         std::fs::rename(&aside, &socket).unwrap();
         let restored = sys.pane(&terminal, &pane);
         std::thread::sleep(std::time::Duration::from_millis(1500));
@@ -949,14 +962,17 @@ esac
         let killed = sys.pane(&terminal, &pane);
         let _ = std::fs::remove_file(&socket);
         let removed = sys.pane(&terminal, &pane);
-        println!("missing socket: {refused:?}\npane {pane} running: {running:?}\nsocket moved aside: {moved:?}\nsocket put back: {restored:?}\nafter its command exited: {exited:?}\nclosed against pid {}: {wrong:?}\nclosed against pid {pid}: {closed:?}\nserver killed, socket left: {killed:?}\nsocket removed: {removed:?}", pid + 1);
+        println!("missing socket: {refused:?}\npane {pane} running: {running:?}\nsocket moved aside: {moved:?}\nstale socket at the path: {stale_socket:?} ({stale_err})\nthe live server on the moved socket: {live_aside:?}\nsocket put back: {restored:?}\nafter its command exited: {exited:?}\nclosed against pid {}: {wrong:?}\nclosed against pid {pid}: {closed:?}\nserver killed, socket left: {killed:?}\nsocket removed: {removed:?}", pid + 1);
         assert!(matches!(refused, Opened::Refused(ref e) if e.starts_with("error connecting to ")), "{refused:?}");
         assert_eq!(moved, Presence::Unknown);
+        assert!(stale_err.starts_with("no server running on"), "{stale_err}");
+        assert_eq!(stale_socket, Presence::Unknown);
+        assert_eq!(live_aside, Presence::Here(Some(pid)));
         assert_eq!(restored, Presence::Here(Some(pid)));
         assert_eq!(exited, Presence::Exited(pid));
         assert_eq!(wrong, Ok(Presence::Exited(pid)));
         assert_eq!(closed, Ok(Presence::Gone));
-        assert_eq!(killed, Presence::Gone);
+        assert_eq!(killed, Presence::Unknown);
         assert_eq!(removed, Presence::Unknown);
         let _ = std::fs::remove_dir_all(&dir);
     }

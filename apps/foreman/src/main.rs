@@ -491,7 +491,15 @@ impl App {
             (Terminal::Tmux { .. }, Presence::Here(Some(pid)) | Presence::Exited(pid)) if pid != l.pid => Live::Ended,
             (Terminal::Tmux { .. }, Presence::Exited(_)) => Live::Exited,
             (_, Presence::Here(_)) if self.sys.start_time(l.pid).as_deref() == Some(l.start_time.as_str()) => Live::Open,
+            (Terminal::Tmux { .. }, Presence::Unknown) if self.orchestrator_gone(l) => Live::Ended,
             _ => Live::Unknown,
+        }
+    }
+
+    fn orchestrator_gone(&self, l: &Launch) -> bool {
+        match self.sys.start_time(l.pid) {
+            Some(t) => t != l.start_time,
+            None => self.sys.start_time(std::process::id()).is_some(),
         }
     }
 
@@ -1682,6 +1690,48 @@ mod tests {
         assert_eq!(app.message, "started the loop for demo");
         assert!(sys.closed.lock().unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unreachable_tmux_server_keeps_a_launch_whose_orchestrator_still_runs() {
+        let (dir, mut app, sys) = stop_app("unreachable-live", tmux_term());
+        sys.cfg.lock().unwrap().presence = Some(Presence::Unknown);
+        press_key(&mut app, KeyCode::Char('r'));
+        assert!(app.launch.is_some());
+        assert_eq!(app.driver_state(app.current().unwrap()), DriverState::OpenUnconfirmed);
+        app.start_loop();
+        assert_eq!(app.message, "the project is starting or open in this run");
+        assert!(sys.calls.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unreachable_tmux_server_with_no_answer_from_ps_keeps_the_launch() {
+        let (dir, mut app, sys) = stop_app("unreachable-no-ps", tmux_term());
+        sys.procs.lock().unwrap().remove(&4242);
+        {
+            let mut cfg = sys.cfg.lock().unwrap();
+            cfg.presence = Some(Presence::Unknown);
+            cfg.ps_down = true;
+        }
+        press_key(&mut app, KeyCode::Char('r'));
+        assert!(app.launch.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unreachable_tmux_server_retires_a_launch_whose_orchestrator_is_gone() {
+        for (tag, reused) in [("unreachable-gone", false), ("unreachable-reused", true)] {
+            let (dir, mut app, sys) = stop_app(tag, tmux_term());
+            sys.procs.lock().unwrap().remove(&4242);
+            if reused {
+                sys.add_proc(4242, None, "Tue Jan  2 00:00:00 2026", None, false);
+            }
+            sys.cfg.lock().unwrap().presence = Some(Presence::Unknown);
+            press_key(&mut app, KeyCode::Char('r'));
+            assert!(app.launch.is_none(), "{tag}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]
