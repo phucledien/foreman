@@ -29,7 +29,8 @@ fn phase_color(t: &Ticket) -> Color {
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     f.render_widget(Block::new().style(s().bg(BG).fg(TEXT)), f.area());
-    let [top, main, bottom] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(1)]).areas(f.area());
+    let rows = bottom_rows(app, f.area().width);
+    let [top, main, bottom] = Layout::vertical([Constraint::Length(1), Constraint::Min(0), Constraint::Length(rows)]).areas(f.area());
     draw_top(f, app, top);
     if app.projects.is_empty() {
         let text = "No ticket loop has run on this machine yet: no <name>-loop folder with a loop.log was found. Start a loop, or point --state-root at the folder that holds them.";
@@ -77,6 +78,14 @@ fn draw_top(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(Line::from(spans)).style(s().bg(PANEL)), area);
 }
 
+fn bottom_rows(app: &App, width: u16) -> u16 {
+    if app.pending_stop || app.message.is_empty() || width == 0 {
+        return 1;
+    }
+    let need = app.message.chars().count() + 2;
+    need.div_ceil(width as usize).clamp(1, 3) as u16
+}
+
 fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
     let tab = |i: usize| {
         let style = if i == app.view { s().fg(BG).bg(FOCUS).add_modifier(Modifier::BOLD) } else { s().fg(DIM) };
@@ -98,7 +107,10 @@ fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
     } else if VIEWS[app.view].chars().count() + 4 + need <= width {
         vec![tab(app.view)]
     } else {
-        Vec::new()
+        let text: Vec<char> = hint.chars().collect();
+        let lines: Vec<Line> = text.chunks(width.max(1)).map(|c| Line::styled(c.iter().collect::<String>(), s().fg(color))).collect();
+        f.render_widget(Paragraph::new(lines).style(s().bg(PANEL)), area);
+        return;
     };
     spans.push(Span::styled(hint, s().fg(color)));
     f.render_widget(Paragraph::new(Line::from(spans)).style(s().bg(PANEL)), area);

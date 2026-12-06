@@ -2293,6 +2293,10 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         press_key(&mut app, KeyCode::Char('o'));
         assert_eq!(opened(&sys), ["https://github.com/acme/demo/pull/365"]);
         assert_eq!(app.message, "no GitHub repo known for demo");
+        press_key(&mut app, KeyCode::Char('r'));
+        press_key(&mut app, KeyCode::Char('o'));
+        assert_eq!(opened(&sys), ["https://github.com/acme/demo/pull/365"]);
+        assert_eq!(app.message, "no GitHub repo known for demo");
         git(&repo, &["remote", "set-url", "origin", "git@github.com:acme/moved.git"]);
         press_key(&mut app, KeyCode::Char('o'));
         assert_eq!(opened(&sys), ["https://github.com/acme/demo/pull/365", "https://github.com/acme/moved/pull/365"]);
@@ -2372,6 +2376,12 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         app.message = long.into();
         let bottom = screen_at(&mut app, 100).lines().last().unwrap().to_string();
         assert!(bottom.contains(long) && !bottom.contains("1 Overview"), "{bottom}");
+        let s = screen_at(&mut app, 80);
+        let rows: Vec<&str> = s.lines().collect();
+        let joined: String = rows[rows.len() - 2..].concat();
+        assert!(joined.contains(long), "{joined}");
+        assert!(!joined.contains("1 Overview"), "{joined}");
+        assert!(rows[0].contains("foreman"), "{s}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2403,6 +2413,10 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         press_key(&mut app, KeyCode::Char('o'));
         keep("5-could-not-open", "could not open https://github.com/acme/demo/pull/365", 110, &mut app);
         keep("8-could-not-open-80-columns", "could not open https://github.com/acme/demo/pull/365", 80, &mut app);
+        let saved = app.message.clone();
+        app.message = "could not open https://github.com/an-organization-name/a-rather-long-repository/pull/12345".into();
+        keep("11-long-url-80-columns", "y/pull/12345", 80, &mut app);
+        app.message = saved;
         git(app.projects[0].repo.as_deref().unwrap(), &["remote", "set-url", "origin", "https://gitlab.com/acme/demo.git"]);
         press_key(&mut app, KeyCode::Char('o'));
         keep("6-no-github-repo", "no GitHub repo known for demo", 110, &mut app);
