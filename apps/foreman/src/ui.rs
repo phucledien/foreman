@@ -233,6 +233,17 @@ fn draw_config(f: &mut Frame, app: &App, area: Rect) {
     let repo = p.repo.as_ref().map(|r| crate::data::for_eyes(r)).unwrap_or_default();
     let body = pane(f, area, "Config: who runs each role", &repo);
     let mut lines = vec![Line::raw("")];
+    if let Some(text) = app.config_line(p) {
+        let color = if text.starts_with("The running loop reads") {
+            FOAM
+        } else if text.starts_with("the loop started here") {
+            DIM
+        } else {
+            GOLD
+        };
+        lines.push(Line::styled(format!(" {text}"), s().fg(color)));
+        lines.push(Line::raw(""));
+    }
     if !p.config_note.is_empty() {
         lines.push(Line::styled(format!(" {}", p.config_note), s().fg(GOLD)));
         lines.push(Line::raw(""));
