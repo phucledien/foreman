@@ -69,6 +69,14 @@ pub fn settled(known: Option<&HashMap<String, String>>, t: &data::Ticket) -> boo
     t.github_key().and_then(|k| known.and_then(|m| m.get(&k))).is_some_and(|s| s != "open")
 }
 
+pub fn settled_as(known: Option<&HashMap<String, String>>, t: &data::Ticket) -> Option<&'static str> {
+    if t.phase == data::Phase::Merged || !settled(known, t) {
+        return None;
+    }
+    let merged = t.github_key().and_then(|k| known.and_then(|m| m.get(&k))).is_some_and(|s| s == "merged");
+    Some(if merged { "merged" } else { "closed" })
+}
+
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
@@ -707,16 +715,22 @@ impl App {
     fn ask_github(&mut self, force: bool) {
         for p in &self.projects {
             let Some(slug) = p.slug.clone() else { continue };
-            let keys: Vec<String> = p.tickets.iter().filter(|t| t.needs_owner()).filter_map(|t| t.github_key()).collect();
-            if keys.is_empty() || (!force && self.asked.get(&p.name) == Some(&keys)) {
+            let known = self.pr_state.get(&p.name);
+            let live: Vec<&data::Ticket> = p.tickets.iter().filter(|t| t.phase != data::Phase::Merged).collect();
+            let all: Vec<String> = live.iter().filter_map(|t| t.github_key()).collect();
+            if all.is_empty() || (!force && self.asked.get(&p.name) == Some(&all)) {
                 continue;
             }
-            self.asked.insert(p.name.clone(), keys.clone());
+            self.asked.insert(p.name.clone(), all);
+            let keys: Vec<String> = live.iter().filter_map(|t| t.github_key()).filter(|k| known.and_then(|m| m.get(k)).is_none_or(|s| s != "merged")).collect();
+            if keys.is_empty() {
+                continue;
+            }
             for part in keys.chunks(keys.len().div_ceil(6)) {
-                let (tx, name, slug, part) = (self.tx.clone(), p.name.clone(), slug.clone(), part.to_vec());
+                let (tx, sys, name, slug, part) = (self.tx.clone(), self.sys.clone(), p.name.clone(), slug.clone(), part.to_vec());
                 *self.asking.entry(p.name.clone()).or_default() += 1;
                 std::thread::spawn(move || {
-                    let _ = tx.send((name, Project::check_open(&slug, &part)));
+                    let _ = tx.send((name, Project::check_open(sys.as_ref(), &slug, &part)));
                 });
             }
         }
@@ -815,7 +829,7 @@ impl App {
             KeyCode::Char('r') => {
                 self.refresh();
                 self.ask_github(true);
-                self.message = "read again, asking GitHub about the waiting PRs".into();
+                self.message = "read again, asking GitHub about the open PRs and issues".into();
             }
             _ => {}
         }
@@ -868,7 +882,7 @@ fn main() {
 fn print_status(projects: &[Project]) {
     for p in projects {
         let keys: Vec<String> = p.tickets.iter().filter(|t| t.needs_owner()).filter_map(|t| t.github_key()).collect();
-        let known = p.slug.as_deref().map(|slug| Project::check_open(slug, &keys));
+        let known = p.slug.as_deref().map(|slug| Project::check_open(&session::RealSys::new(), slug, &keys));
         let waiting: Vec<&data::Ticket> = p.tickets.iter().filter(|t| t.needs_owner() && !settled(known.as_ref(), t)).collect();
         let flying = p.tickets.iter().filter(|t| t.phase != data::Phase::Merged && !t.needs_owner() && p.in_handles.contains(&t.id)).count();
         let driver = p.driver_pid.map_or("no driver".to_string(), |pid| format!("driver pid {pid}"));
@@ -2916,6 +2930,230 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         app.launch = None;
         app.observe();
         keep("8-no-loop-started-here", "", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    const SETTLED_LOG: &str = "00:01:00 started TK-7 #17 on feat/open-tab (rex:block:1)
+00:30:00 TK-7 review 1 (pr 18)
+01:00:00 OWNER MERGE TK-7 pr 18 (scripts/ change)
+02:00:00 started TK-1 #20 on feat/start-stop (rex:block:2)
+02:30:00 NEED HUMAN TK-1 pr 25: three rounds
+03:00:00 started TK-9 #27 on fix/board-env (rex:block:3)
+03:20:00 TK-9 review 1 (pr 28)
+03:40:00 WAIT TK-3: it touches apps/foreman/, and so does TK-1, which is still open
+03:41:00 WAIT TK-10: it touches apps/foreman/, and so does TK-1, which is still open
+04:00:00 started TK-12 #33 on fix/thing (rex:block:4)
+04:10:00 TK-12 review 2 (pr 34)
+04:20:00 MERGED TK-6 pr 22
+";
+
+    fn settled_app(tag: &str) -> (PathBuf, App, Arc<FakeSys>) {
+        let dir = temp(tag);
+        let sys = Arc::new(FakeSys::new(Some(rex())));
+        let lines: Vec<String> = SETTLED_LOG.lines().map(str::to_string).collect();
+        let (tickets, done) = data::parse_log(&lines);
+        let p = Project { name: "demo".into(), slug: Some("acme/demo".into()), log: lines, tickets, done, in_handles: vec!["TK-12".into()], ..Default::default() };
+        let app = App::with(vec![p], test_env(&dir), sys.clone());
+        (dir, app, sys)
+    }
+
+    fn answer(sys: &FakeSys) {
+        let mut gh = sys.github.lock().unwrap();
+        gh.insert("repos/acme/demo/pulls/18".into(), "merged".into());
+        gh.insert("repos/acme/demo/pulls/25".into(), "closed".into());
+        gh.insert("repos/acme/demo/pulls/28".into(), "merged".into());
+        gh.insert("search/issues?q=repo:acme/demo+is:issue+in:title+TK-3".into(), "closed".into());
+        gh.insert("search/issues?q=repo:acme/demo+is:issue+in:title+TK-10".into(), "open".into());
+    }
+
+    fn ask_and_wait(app: &mut App) {
+        app.ask_github(true);
+        let until = Instant::now() + Duration::from_secs(5);
+        while app.asking.get("demo").is_some_and(|n| *n > 0) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+            app.take_answers();
+        }
+        assert_eq!(app.asking.get("demo"), Some(&0));
+    }
+
+    fn row<'a>(s: &'a str, id: &str) -> &'a str {
+        let want = format!(" {id:<8}");
+        s.lines().find(|l| l.starts_with(&want)).unwrap_or_else(|| panic!("no row for {id}:\n{s}"))
+    }
+
+    fn row_color(app: &mut App, id: &str) -> ratatui::style::Color {
+        let mut t = Terminal::new(TestBackend::new(110, 30)).unwrap();
+        t.draw(|f| ui::draw(f, app)).unwrap();
+        let b = t.backend().buffer().clone();
+        let want = format!(" {id:<8}");
+        let y = (0..b.area.height).find(|y| (0..9).map(|x| b[(x, *y)].symbol().to_string()).collect::<String>() == want).unwrap();
+        b[(1, y)].fg
+    }
+
+    #[test]
+    fn the_tickets_view_shows_what_github_says_of_each_pr_and_issue() {
+        let (dir, mut app, sys) = settled_app("settled");
+        press_key(&mut app, KeyCode::Char('2'));
+        let before = screen(&mut app);
+        assert!(row(&before, "TK-7").contains("waits for your merge"), "{before}");
+        assert!(row(&before, "TK-1").contains("needs you"), "{before}");
+        assert!(row(&before, "TK-9").contains("review round 1"), "{before}");
+        answer(&sys);
+        ask_and_wait(&mut app);
+        let s = screen(&mut app);
+        assert!(row(&s, "TK-7").contains("#18    merged "), "{s}");
+        assert!(row(&s, "TK-1").contains("#25    closed "), "{s}");
+        assert!(row(&s, "TK-9").contains("#28    merged "), "{s}");
+        assert!(row(&s, "TK-3").contains("closed "), "{s}");
+        assert!(row(&s, "TK-10").contains("seen "), "{s}");
+        assert!(row(&s, "TK-12").contains("review round 2"), "{s}");
+        assert!(row(&s, "TK-6").contains("merged "), "{s}");
+        assert_eq!(row_color(&mut app, "TK-3"), crate::theme::DIM);
+        assert_eq!(row_color(&mut app, "TK-10"), crate::theme::TEXT);
+        let mut asked = sys.asked.lock().unwrap().clone();
+        asked.sort();
+        assert_eq!(
+            asked,
+            [
+                "repos/acme/demo/pulls/18",
+                "repos/acme/demo/pulls/25",
+                "repos/acme/demo/pulls/28",
+                "repos/acme/demo/pulls/34",
+                "search/issues?q=repo:acme/demo+is:issue+in:title+TK-10",
+                "search/issues?q=repo:acme/demo+is:issue+in:title+TK-3",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_overview_and_the_tickets_view_agree_on_what_is_settled() {
+        let (dir, mut app, sys) = settled_app("settled-agree");
+        answer(&sys);
+        ask_and_wait(&mut app);
+        let known = app.pr_state.get("demo").cloned();
+        for t in &app.projects[0].tickets {
+            assert_eq!(settled(known.as_ref(), t), settled_as(known.as_ref(), t).is_some(), "{}", t.id);
+        }
+        assert!(app.waiting().is_empty());
+        assert!(screen(&mut app).contains("Needs you (0)"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_merged_answer_is_not_asked_again_and_a_closed_or_missing_one_is() {
+        let (dir, mut app, sys) = settled_app("settled-again");
+        answer(&sys);
+        ask_and_wait(&mut app);
+        sys.asked.lock().unwrap().clear();
+        ask_and_wait(&mut app);
+        let mut asked = sys.asked.lock().unwrap().clone();
+        asked.sort();
+        assert_eq!(
+            asked,
+            [
+                "repos/acme/demo/pulls/25",
+                "repos/acme/demo/pulls/34",
+                "search/issues?q=repo:acme/demo+is:issue+in:title+TK-10",
+                "search/issues?q=repo:acme/demo+is:issue+in:title+TK-3",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_reopened_pr_or_issue_goes_back_to_its_log_state() {
+        let (dir, mut app, sys) = settled_app("settled-reopen");
+        answer(&sys);
+        ask_and_wait(&mut app);
+        press_key(&mut app, KeyCode::Char('2'));
+        let s = screen(&mut app);
+        assert!(row(&s, "TK-1").contains("#25    closed "), "{s}");
+        assert!(row(&s, "TK-3").contains("closed "), "{s}");
+        {
+            let mut gh = sys.github.lock().unwrap();
+            gh.insert("repos/acme/demo/pulls/25".into(), "open".into());
+            gh.insert("search/issues?q=repo:acme/demo+is:issue+in:title+TK-3".into(), "open".into());
+        }
+        ask_and_wait(&mut app);
+        let s = screen(&mut app);
+        assert!(row(&s, "TK-1").contains("#25    needs you "), "{s}");
+        assert!(row(&s, "TK-3").contains("seen "), "{s}");
+        assert_eq!(row_color(&mut app, "TK-3"), crate::theme::TEXT);
+        let ids: Vec<String> = app.waiting().iter().map(|t| t.id.clone()).collect();
+        assert_eq!(ids, ["TK-1"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_merged_line_in_the_log_wins_over_an_older_closed_answer() {
+        let (dir, mut app, sys) = settled_app("settled-log-merge");
+        answer(&sys);
+        ask_and_wait(&mut app);
+        press_key(&mut app, KeyCode::Char('2'));
+        assert!(row(&screen(&mut app), "TK-1").contains("#25    closed "));
+        let p = &mut app.projects[0];
+        p.log.push("05:00:00 MERGED TK-1 pr 25".into());
+        let (tickets, _) = data::parse_log(&p.log);
+        p.tickets = tickets;
+        let s = screen(&mut app);
+        assert!(row(&s, "TK-1").contains("#25    merged ") && row(&s, "TK-1").contains("05:00:00"), "{s}");
+        assert_eq!(row_color(&mut app, "TK-1"), crate::theme::TEXT);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_overview_in_flight_rows_keep_the_driver_label() {
+        let (dir, mut app, sys) = settled_app("settled-flight");
+        answer(&sys);
+        sys.github.lock().unwrap().insert("repos/acme/demo/pulls/34".into(), "merged".into());
+        ask_and_wait(&mut app);
+        let s = screen(&mut app);
+        assert!(s.contains("In flight (1)"), "{s}");
+        assert!(row(&s, "TK-12").contains("review round 2"), "{s}");
+        press_key(&mut app, KeyCode::Char('2'));
+        assert!(row(&screen(&mut app), "TK-12").contains("#34    merged "));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_ticket_with_nothing_but_wait_lines_is_looked_up_by_its_title() {
+        let lines: Vec<String> = SETTLED_LOG.lines().map(str::to_string).collect();
+        let (tickets, _) = data::parse_log(&lines);
+        let keys: Vec<(String, Option<String>)> = tickets.iter().map(|t| (t.id.clone(), t.github_key())).collect();
+        let want = |id: &str, k: Option<&str>| (id.to_string(), k.map(str::to_string));
+        assert_eq!(keys, [want("TK-7", Some("18")), want("TK-1", Some("25")), want("TK-9", Some("28")), want("TK-3", Some("TK-3")), want("TK-10", Some("TK-10")), want("TK-12", Some("34")), want("TK-6", Some("22"))]);
+        let later: Vec<String> = ["01:00:00 WAIT TK-3: it touches apps/foreman/", "02:00:00 started TK-3 #29 on feat/open (rex:block:1)"].iter().map(|l| l.to_string()).collect();
+        let (tickets, _) = data::parse_log(&later);
+        assert_eq!(tickets[0].github_key(), Some("i29".into()));
+    }
+
+    #[test]
+    fn screens_for_settled_rows() {
+        let shots = std::env::var("FOREMAN_SETTLED_SHOTS").ok().map(PathBuf::from);
+        let keep = |name: &str, want: &str, app: &mut App| {
+            let s = screen(app);
+            assert!(s.contains(want), "{name} lacks {want}:\n{s}");
+            if let Some(dir) = &shots {
+                std::fs::create_dir_all(dir).unwrap();
+                std::fs::write(dir.join(format!("{name}.svg")), svg(app)).unwrap();
+            }
+        };
+        let (dir, mut app, sys) = settled_app("shot-settled");
+        press_key(&mut app, KeyCode::Char('2'));
+        keep("1-tickets-before", "waits for your merge", &mut app);
+        answer(&sys);
+        ask_and_wait(&mut app);
+        keep("2-tickets-after", "#25    closed", &mut app);
+        press_key(&mut app, KeyCode::Char('1'));
+        keep("3-overview-after", "Needs you (0)", &mut app);
+        {
+            let mut gh = sys.github.lock().unwrap();
+            gh.insert("repos/acme/demo/pulls/25".into(), "open".into());
+            gh.insert("search/issues?q=repo:acme/demo+is:issue+in:title+TK-3".into(), "open".into());
+        }
+        ask_and_wait(&mut app);
+        press_key(&mut app, KeyCode::Char('2'));
+        keep("4-tickets-reopened", "#25    needs you", &mut app);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

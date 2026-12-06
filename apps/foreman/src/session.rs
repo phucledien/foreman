@@ -107,6 +107,7 @@ pub trait Sys: Send + Sync {
     fn handoff_ms(&self) -> u64;
     fn stop_ms(&self) -> u64;
     fn open_url(&self, url: &str) -> Result<(), String>;
+    fn github(&self, path: &str, jq: &str) -> Option<String>;
 }
 
 pub fn block_of(v: &serde_json::Value) -> Option<String> {
@@ -263,6 +264,7 @@ pub struct RealSys {
     ps: PathBuf,
     pgrep: PathBuf,
     lsof: PathBuf,
+    gh: PathBuf,
     opener: PathBuf,
     handoff_ms: u64,
     stop_ms: u64,
@@ -276,6 +278,7 @@ impl RealSys {
             ps: fixed("ps", "/bin/ps"),
             pgrep: fixed("pgrep", "/usr/bin/pgrep"),
             lsof: fixed("lsof", "/usr/sbin/lsof"),
+            gh: fixed("gh", "gh"),
             opener: if cfg!(target_os = "macos") { fixed("open", "/usr/bin/open") } else { which("xdg-open").unwrap_or_else(|| "xdg-open".into()) },
             handoff_ms: 10_000,
             stop_ms: 10_000,
@@ -462,6 +465,10 @@ impl Sys for RealSys {
             None => Err("the opener did not run".into()),
         }
     }
+
+    fn github(&self, path: &str, jq: &str) -> Option<String> {
+        self.capture(&self.gh, &["api".into(), path.into(), "--jq".into(), jq.into()])
+    }
 }
 
 #[cfg(test)]
@@ -511,6 +518,8 @@ pub struct FakeSys {
     pub calls: std::sync::Mutex<Vec<Call>>,
     pub closed: std::sync::Mutex<Vec<String>>,
     pub opened: std::sync::Mutex<Vec<String>>,
+    pub github: std::sync::Mutex<HashMap<String, String>>,
+    pub asked: std::sync::Mutex<Vec<String>>,
     pub handoff: std::sync::Mutex<std::time::Duration>,
     pub stop: std::sync::Mutex<std::time::Duration>,
 }
@@ -544,6 +553,8 @@ impl FakeSys {
             calls: std::sync::Mutex::new(Vec::new()),
             closed: std::sync::Mutex::new(Vec::new()),
             opened: std::sync::Mutex::new(Vec::new()),
+            github: std::sync::Mutex::new(HashMap::new()),
+            asked: std::sync::Mutex::new(Vec::new()),
             handoff: std::sync::Mutex::new(std::time::Duration::from_millis(150)),
             stop: std::sync::Mutex::new(std::time::Duration::from_millis(150)),
         }
@@ -686,6 +697,11 @@ impl Sys for FakeSys {
         }
         Ok(())
     }
+
+    fn github(&self, path: &str, _jq: &str) -> Option<String> {
+        self.asked.lock().unwrap().push(path.into());
+        self.github.lock().unwrap().get(path).cloned()
+    }
 }
 
 #[cfg(test)]
@@ -707,7 +723,7 @@ mod tests {
     }
 
     fn with(dir: &Path) -> RealSys {
-        RealSys { rex: None, tmux: None, ps: dir.join("ps"), pgrep: dir.join("pgrep"), lsof: dir.join("lsof"), opener: dir.join("open"), handoff_ms: 100, stop_ms: 100 }
+        RealSys { rex: None, tmux: None, ps: dir.join("ps"), pgrep: dir.join("pgrep"), lsof: dir.join("lsof"), gh: dir.join("gh"), opener: dir.join("open"), handoff_ms: 100, stop_ms: 100 }
     }
 
     #[test]
@@ -917,6 +933,18 @@ esac
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "https://github.com/acme/demo/pull/365\nhttps://github.com/acme/fail/issues/7\n");
         let gone = RealSys { opener: dir.join("missing"), ..with(&dir) };
         assert_eq!(gone.open_url("https://github.com/acme/demo/pull/1"), Err("the opener did not run".into()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_github_lookup_hands_gh_the_path_and_the_filter() {
+        let dir = temp("gh");
+        let log = dir.join("gh.log");
+        executable(&dir.join("gh"), &format!("#!/bin/bash\nprintf '%s|' \"$@\" >> {}\ncase \"$2\" in *fail*) exit 1 ;; esac\necho merged\n", shell_quote(&log.to_string_lossy())));
+        let sys = with(&dir);
+        assert_eq!(sys.github("repos/acme/demo/pulls/18", ".state"), Some("merged".into()));
+        assert_eq!(sys.github("repos/acme/fail/pulls/1", ".state"), None);
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "api|repos/acme/demo/pulls/18|--jq|.state|api|repos/acme/fail/pulls/1|--jq|.state|");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

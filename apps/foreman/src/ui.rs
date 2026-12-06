@@ -116,15 +116,29 @@ fn draw_bottom(f: &mut Frame, app: &App, area: Rect) {
     f.render_widget(Paragraph::new(Line::from(spans)).style(s().bg(PANEL)), area);
 }
 
-fn ticket_line(t: &Ticket, selected: bool, width: u16) -> Line<'static> {
+fn ticket_line(t: &Ticket, github: Option<&str>, selected: bool, width: u16) -> Line<'static> {
     let pr = if t.pr.is_empty() { "      ".to_string() } else { format!("#{:<5}", t.pr) };
+    let closed = github.is_some_and(|g| g != "merged");
+    let (label, color) = match github {
+        Some(g) if closed => (g.to_string(), DIM),
+        Some(g) => (g.to_string(), FOAM),
+        None => (t.phase.label(), phase_color(t)),
+    };
     let mut spans = vec![
-        Span::styled(format!(" {:<8}", t.id), s().fg(TEXT).add_modifier(Modifier::BOLD)),
+        Span::styled(format!(" {:<8}", t.id), if closed { s().fg(DIM) } else { s().fg(TEXT).add_modifier(Modifier::BOLD) }),
         Span::styled(format!("{pr} "), s().fg(DIM)),
-        Span::styled(format!("{:<22}", t.phase.label()), s().fg(phase_color(t))),
+        Span::styled(format!("{label:<22}"), s().fg(color)),
         Span::styled(format!("{} ", t.last), s().fg(MUTED)),
     ];
-    let note = if t.stalled && t.phase != Phase::Merged { format!("stalled: {}", t.why) } else if !t.why.is_empty() { t.why.clone() } else { t.branch.clone() };
+    let note = if github.is_some() {
+        t.branch.clone()
+    } else if t.stalled && t.phase != Phase::Merged {
+        format!("stalled: {}", t.why)
+    } else if !t.why.is_empty() {
+        t.why.clone()
+    } else {
+        t.branch.clone()
+    };
     let room = (width as usize).saturating_sub(50);
     spans.push(Span::styled(note.chars().take(room).collect::<String>(), s().fg(SUBTLE)));
     let line = Line::from(spans);
@@ -157,13 +171,13 @@ fn draw_overview(f: &mut Frame, app: &App, area: Rect) {
     let busy = app.asking.get(&p.name).is_some_and(|n| *n > 0);
     let source = if busy { "asking GitHub, the list may shrink" } else if p.slug.is_some() { "checked against GitHub" } else { "from the log only" };
     let body = pane(f, a, &format!("Needs you ({})", waiting.len()), source);
-    let mut lines: Vec<Line> = waiting.iter().enumerate().map(|(i, t)| ticket_line(t, app.row == i, body.width)).collect();
+    let mut lines: Vec<Line> = waiting.iter().enumerate().map(|(i, t)| ticket_line(t, crate::settled_as(app.pr_state.get(&p.name), t), app.row == i, body.width)).collect();
     if lines.is_empty() {
         lines.push(Line::styled(" Nothing waits on you.", s().fg(FOAM)));
     }
     f.render_widget(Paragraph::new(lines), body);
     let body = pane(f, b, &format!("In flight ({})", flying.len()), "tickets the driver holds now");
-    let mut lines: Vec<Line> = flying.iter().enumerate().map(|(i, t)| ticket_line(t, app.row == waiting.len() + i, body.width)).collect();
+    let mut lines: Vec<Line> = flying.iter().enumerate().map(|(i, t)| ticket_line(t, None, app.row == waiting.len() + i, body.width)).collect();
     if lines.is_empty() {
         lines.push(Line::styled(" No ticket is in flight.", s().fg(DIM)));
     }
@@ -190,7 +204,7 @@ fn draw_tickets(f: &mut Frame, app: &App, area: Rect) {
     let [left, right] = split(f, area, 58);
     let body = pane(f, left, &format!("Tickets ({})", p.tickets.len()), "newest last");
     let top = app.row.saturating_sub((body.height as usize).saturating_sub(1));
-    let lines: Vec<Line> = p.tickets.iter().enumerate().skip(top).take(body.height as usize).map(|(i, t)| ticket_line(t, i == app.row, body.width)).collect();
+    let lines: Vec<Line> = p.tickets.iter().enumerate().skip(top).take(body.height as usize).map(|(i, t)| ticket_line(t, crate::settled_as(app.pr_state.get(&p.name), t), i == app.row, body.width)).collect();
     f.render_widget(Paragraph::new(lines), body);
     let Some(t) = p.tickets.get(app.row) else { return };
     let title = if t.issue.is_empty() { t.id.clone() } else { format!("{} · issue #{}", t.id, t.issue) };
