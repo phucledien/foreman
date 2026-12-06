@@ -205,6 +205,16 @@ impl App {
         }
     }
 
+    pub fn config_line(&self, p: &Project) -> Option<String> {
+        match self.driver_state(p) {
+            DriverState::Ours(_) => self.launch.as_ref().map(|l| format!("The running loop reads: {}", l.config_source)),
+            DriverState::Other(_) => Some("which file this driver reads is not known".into()),
+            DriverState::OpenNoDriver => Some("starting: no driver yet".into()),
+            DriverState::OpenDriverEnded => Some("the loop started here has ended".into()),
+            _ => None,
+        }
+    }
+
     pub fn ours_driver(&self, l: &Launch) -> Option<u32> {
         if self.sys.start_time(l.pid).as_deref() != Some(l.start_time.as_str()) {
             return None;
@@ -2624,6 +2634,182 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         let _ = std::fs::remove_dir_all(&dir);
         let (dir, mut app, _sys) = exited_app("shot-exited");
         keep(&next("orchestrator-ended-tab-left-open"), "orchestrator ended, tab left open", &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn config_app(tag: &str, setup: &dyn Fn(&Project)) -> (PathBuf, App, Arc<FakeSys>) {
+        let (dir, mut p, env, sys) = scenario(tag);
+        setup(&p);
+        p.refresh();
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_and_wait();
+        assert!(app.launch.is_some(), "{}", app.message);
+        sys.add_proc(5000, Some(4242), "Mon Jan  1 00:00:01 2026", None, true);
+        app.observe();
+        assert_eq!(app.driver_state(app.current().unwrap()), DriverState::Ours(5000));
+        (dir, app, sys)
+    }
+
+    fn kit_file(p: &Project) -> PathBuf {
+        p.repo.as_ref().unwrap().join(data::SKILL).join("agents.toml")
+    }
+
+    fn write_file(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn config_screen(app: &mut App) -> String {
+        press_key(app, KeyCode::Char('4'));
+        let s = screen(app);
+        press_key(app, KeyCode::Char('1'));
+        s
+    }
+
+    #[test]
+    fn config_names_each_of_the_three_sources_of_a_loop_started_here() {
+        let (dir, mut app, _) = config_app("cfg-defaults", &|_| {});
+        let p = app.current().unwrap();
+        assert_eq!(app.config_line(p).as_deref(), Some("The running loop reads: built-in defaults"));
+        assert!(config_screen(&mut app).contains(" The running loop reads: built-in defaults"));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (dir, mut app, _) = config_app("cfg-kit", &|p| write_file(&kit_file(p), "[roles.reviewer]\nharness = \"codex\"\n"));
+        let p = app.current().unwrap();
+        let want = format!("The running loop reads: {}", data::for_eyes(&kit_file(p)));
+        assert_eq!(app.config_line(p).as_deref(), Some(want.as_str()));
+        assert!(config_screen(&mut app).contains(" The running loop reads: "));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (dir, app, sys) = config_app("cfg-own", &|p| {
+            write_file(&kit_file(p), "[roles.reviewer]\nharness = \"codex\"\n");
+            write_file(&p.own_config().unwrap(), "[roles.reviewer]\nharness = \"claude\"\n");
+        });
+        let p = app.current().unwrap();
+        let own = p.own_config().unwrap();
+        let want = format!("The running loop reads: {}", data::for_eyes(&own));
+        assert_eq!(app.config_line(p).as_deref(), Some(want.as_str()));
+        assert_eq!(sys.calls.lock().unwrap()[0].env.get("RUN_TICKETS_CONFIG").map(PathBuf::from), Some(own));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_save_after_start_does_not_change_the_file_the_loop_reads() {
+        let (dir, mut app, _) = config_app("cfg-save", &|p| {
+            write_file(&p.repo.as_ref().unwrap().join(data::SKILL).join("agents.py"), "");
+            write_file(&kit_file(p), "[roles.reviewer]\nharness = \"codex\"\nmodel = \"repo-model\"\n");
+        });
+        let kit = kit_file(app.current().unwrap());
+        let own = app.current().unwrap().own_config().unwrap();
+        let want = format!("The running loop reads: {}", data::for_eyes(&kit));
+        assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some(want.as_str()));
+        press(&mut app, "4ecopy-model\ns");
+        assert!(app.message.starts_with("saved"), "{}", app.message);
+        assert!(std::fs::read_to_string(&own).unwrap().contains("copy-model"));
+        assert!(app.current().unwrap().config_mine);
+        assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some(want.as_str()));
+        app.observe();
+        assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some(want.as_str()));
+        let s = screen(&mut app);
+        assert!(s.contains(" The running loop reads: ") && s.contains("On screen: your own file"), "{s}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_open_orchestrator_beside_another_live_driver_says_not_known() {
+        let (dir, mut app, sys) = stop_app("cfg-other", rex());
+        app.projects[0].driver_pid = Some(6000);
+        assert_eq!(app.driver_state(app.current().unwrap()), DriverState::Other(6000));
+        assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some("which file this driver reads is not known"));
+        let s = config_screen(&mut app);
+        assert!(s.contains(" which file this driver reads is not known") && !s.contains("The running loop reads"), "{s}");
+        app.launch = None;
+        app.observe();
+        assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some("which file this driver reads is not known"));
+        app.launch = Some(launch_for(app.current().unwrap()));
+        sys.add_proc(5000, Some(4242), "Mon Jan  1 00:00:01 2026", None, true);
+        app.observe();
+        assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some("The running loop reads: built-in defaults"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn config_follows_the_open_orchestrator_with_no_driver_and_after_it_ends() {
+        let (dir, mut app, sys) = stop_app("cfg-open", rex());
+        assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some("starting: no driver yet"));
+        assert!(config_screen(&mut app).contains(" starting: no driver yet"));
+        sys.add_proc(5000, Some(4242), "Mon Jan  1 00:00:01 2026", None, true);
+        app.observe();
+        assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some("The running loop reads: built-in defaults"));
+        sys.procs.lock().unwrap().remove(&5000);
+        app.observe();
+        assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some("the loop started here has ended"));
+        assert!(config_screen(&mut app).contains(" the loop started here has ended"));
+        let launch = app.launch.take();
+        app.observe();
+        assert_eq!(app.config_line(app.current().unwrap()), None);
+        let s = config_screen(&mut app);
+        for line in ["The running loop reads", "is not known", "no driver yet", "has ended"] {
+            assert!(!s.contains(line), "{line}:\n{s}");
+        }
+        app.starting = Some(starting_for(&dir));
+        assert_eq!(app.config_line(app.current().unwrap()), None);
+        app.starting = None;
+        app.launch = launch;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn screens_for_config() {
+        let shots = std::env::var("FOREMAN_SHOTS").ok().map(PathBuf::from);
+        let keep = |name: &str, want: &str, app: &mut App| {
+            assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some(want).filter(|w| !w.is_empty()), "{name}");
+            press_key(app, KeyCode::Char('4'));
+            let s = screen(app);
+            if !want.is_empty() {
+                assert!(s.contains(&format!(" {}", want.split(": ").next().unwrap())), "{name} lacks {want}:\n{s}");
+            }
+            if let Some(dir) = &shots {
+                std::fs::create_dir_all(dir).unwrap();
+                std::fs::write(dir.join(format!("{name}.svg")), svg(app)).unwrap();
+            }
+            press_key(app, KeyCode::Char('1'));
+        };
+        let loader = |p: &Project| write_file(&p.repo.as_ref().unwrap().join(data::SKILL).join("agents.py"), "");
+        let kit = |p: &Project| write_file(&kit_file(p), "[roles.reviewer]\nharness = \"codex\"\nmodel = \"repo-model\"\n");
+        let (dir, mut app, _) = config_app("cfg-shot-own", &|p| {
+            loader(p);
+            kit(p);
+            write_file(&p.own_config().unwrap(), "[roles.reviewer]\nharness = \"claude\"\nmodel = \"copy-model\"\n");
+        });
+        let want = format!("The running loop reads: {}", data::for_eyes(&app.current().unwrap().own_config().unwrap()));
+        keep("1-reads-own-copy", &want, &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (dir, mut app, _) = config_app("cfg-shot-kit", &|p| {
+            loader(p);
+            kit(p);
+        });
+        let want = format!("The running loop reads: {}", data::for_eyes(&kit_file(app.current().unwrap())));
+        keep("2-reads-kit-file", &want, &mut app);
+        press(&mut app, "4jje<<<<<<<<<<copy-model\ns");
+        assert!(app.message.starts_with("saved"), "{}", app.message);
+        press(&mut app, "1");
+        keep("3-saved-after-start-still-kit-file", &want, &mut app);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (dir, mut app, sys) = config_app("cfg-shot-defaults", &loader);
+        keep("4-reads-defaults", "The running loop reads: built-in defaults", &mut app);
+        sys.procs.lock().unwrap().remove(&5000);
+        app.projects[0].driver_pid = Some(6000);
+        app.observe();
+        keep("5-other-driver-not-known", "which file this driver reads is not known", &mut app);
+        app.projects[0].driver_pid = None;
+        app.launch.as_mut().unwrap().ours_seen = false;
+        keep("6-open-no-driver", "starting: no driver yet", &mut app);
+        app.launch.as_mut().unwrap().ours_seen = true;
+        keep("7-loop-ended", "the loop started here has ended", &mut app);
+        app.launch = None;
+        app.observe();
+        keep("8-no-loop-started-here", "", &mut app);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
