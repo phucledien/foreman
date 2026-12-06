@@ -1,6 +1,6 @@
 # foreman
 
-A terminal app that shows what the ticket loop is doing on every project on this machine, and what waits on you. It reads the files the driver already writes and needs no service. It writes one file, and only when you save in the Config view: your own copy of a repo's `agents.toml`, kept outside the repo.
+A terminal app that shows what the ticket loop is doing on every project on this machine, and what waits on you. It reads the files the driver already writes and needs no service. It writes two things and nothing else: your own copy of a repo's `agents.toml` when you save in the Config view, kept outside the repo, and a temporary `$TMPDIR/foreman/<token>.pid` when it starts a loop, which the tab fills with its pid and the app reads once and deletes.
 
 It is a first cut. It can start and stop a project's loop from the Overview, open a waiting row in your browser, and name the file a loop it started reads. Sending a message to an agent, a chat and filtering are not built. [ROADMAP.md](ROADMAP.md) lists what has to work and what is done.
 
@@ -50,7 +50,7 @@ In the Config view, `j` and `k` pick a row. Space moves a role to the next harne
 
 - A save never writes the repo. It writes your own copy, `~/.config/foreman/<project>/agents.toml` (under `$XDG_CONFIG_HOME` when that is set). The first save starts from the repo's file, so its comments and extra roles come along.
 - A save rewrites only the values you changed. Comments, spacing and the rest of the file stay.
-- The loop reads your copy only when the orchestrator is started in a shell that names it. The view prints the line to use once the copy exists:
+- The loop reads your copy only when the orchestrator is started in a shell that names it. When you start the loop from the Overview (`S`), the app names your copy for that tab, so there is no line to type. When you start the orchestrator yourself from a terminal, export the line the view prints once the copy exists:
 
   ```sh
   export RUN_TICKETS_CONFIG="$HOME/.config/foreman/<project>/agents.toml"
@@ -73,7 +73,7 @@ The log said so (`OWNER MERGE`, `NEED HUMAN` or `STALL`) and GitHub says the PR 
 - The Config view names the file only for a loop this app started. For any other driver it says `which file this driver reads is not known`.
 - One driver per repo: `S` refuses while a driver runs for the repo, so stop that loop before starting one from the app.
 - Your copy is whole, not a set of overrides: a later change to the repo's `agents.toml` does not reach it. It is also per machine.
-- Not yet run against a live loop: no agent has been started from a file this app saved.
+- Run beside a live loop started from a terminal: it showed that driver, its in-flight tickets and the `not known` Config line. Not yet a loop this app started with `S` against the bound board, so the started loop's live behaviour (the agents on your saved copy and Stop) is shown by the tests only. No agent has been started from a file this app saved.
 - "In flight" is the tickets in the driver's `loop-handles.json`, read from each entry's `tid`. A driver that saves the ticket id under another name shows none in flight.
 - Model names are free text: the app does not ask a harness which models it has.
 - Permission flags and the per-run environment overrides are not shown.
