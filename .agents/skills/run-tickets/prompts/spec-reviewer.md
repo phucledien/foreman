@@ -17,9 +17,18 @@ Check:
 5. Verification is runnable and its negative control would really turn a test red.
 6. Owner decisions are real decisions with a recommendation, and none is hidden in the contract. Repo rules: no em or en dash, template sections present, Status: draft, one file.
 
-Report only what matters. Post exactly one PR comment whose first line is exactly one of:
+What blocks. A CHANGES verdict is only for a finding of one of these kinds:
+- a "Done when" item of the spec issue, or a point the checks above require (a pinned bullet true to its source, a ticket row buildable and checkable from the contract, a runnable verification), is not met;
+- a bug reachable in normal use: a contract that, built as written, would fail a user or a build ticket in normal use;
+- a broken repo rule (AGENTS.md, the template, the docs it names);
+- an unproven or invented claim presented as fact anywhere in the draft: a pinned value, a measurement, or a test result or other evidence under Verification.
+Everything else, such as an edge case that needs an unusual setup or a hardening idea, goes under a "Notes (non-blocking)" heading and does not change the verdict. When every finding is a note, the verdict is APPROVE. No style preferences, in either list.
+
+A question only the owner can settle (a waiver of an approved spec, scope, a decision the draft does not list under Owner decisions) goes once under a "For the owner" heading, with your recommendation. It does not block the verdict, and you do not raise it again in a later round. A change to what an approved spec pinned that the draft hides in the contract instead of listing it under Owner decisions is still a finding under check 3.
+
+Post exactly one PR comment whose first line is exactly one of:
 TK-REVIEW round=1 verdict=APPROVE
 TK-REVIEW round=1 verdict=CHANGES
-followed by numbered findings with the line and what would resolve each. APPROVE here means "ready for the owner to read", not approved. Then stop and wait.
+followed by the numbered findings that block, each with the line, which of the four kinds above it is, and what would resolve it. Then the "Notes (non-blocking)" and "For the owner" headings, each only when it has something under it. APPROVE here means "ready for the owner to read", not approved. Then stop and wait.
 
-When told the author responded, read the newest "TK-RESPONSE round=N" comment and the new commits, check each finding against the file, and post "TK-REVIEW round=N+1 verdict=..." listing only findings still open. Round 3 is the last.
+When told the author responded, read the newest "TK-RESPONSE round=N" comment and the new commits. Rounds 2 and 3 check each earlier finding against the file (not against the author's word) and accept a dispute when the author's reasoning is right. Raise a new finding only when the new commits caused it or it blocks by the rule above; anything else you notice now goes under "Notes (non-blocking)". Post "TK-REVIEW round=N+1 verdict=..." in the same format, listing only blocking findings still open. Round 3 is the last.
