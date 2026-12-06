@@ -2,7 +2,7 @@
 
 Spec: `docs/specs/SPEC-001-steer-loop-from-app.md`, ticket TK-1 (Bind, Start, Stop, driver line).
 
-Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Fakes stand in for `rex`, `tmux`, `ps` and claude (`FakeSys` in `apps/foreman/src/session.rs`). Two tests used real tmux, each on its own private, detached server (below); no real Rex tab was opened: see "Not covered".
+Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Fakes stand in for `rex`, `tmux`, `ps` and claude (`FakeSys` in `apps/foreman/src/session.rs`). Three tests used real tmux, each on its own private, detached server, and one used real python processes (below); no real Rex tab was opened: see "Not covered".
 
 | Contract bullet (SPEC-001 Verification) | Test in `apps/foreman/src/main.rs` | Result |
 |---|---|---|
@@ -13,7 +13,7 @@ Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Fakes stand in for `rex`, `tm
 | Each refusal opens nothing: open or starting in this run, a driver runs, unsaved Config, no repo, no `orchestrator.sh`, no Rex and no tmux, board empty or `your-login`, slug not `FOREMAN_BOARD_REPO`, no slug | `start_refuses_each_condition_and_opens_nothing` | pass |
 | One slot for the board: another project cannot start while one is starting, open or held, and the first record is kept | `a_second_project_on_the_same_board_cannot_take_the_slot` | pass |
 | The driver check at Start looks at the processes now, not at the last refresh; another repo's driver does not count | `start_checks_the_repo_driver_now_and_not_the_last_refresh` | pass |
-| Only python loop processes count as drivers | `only_python_loop_processes_count_as_drivers` (session.rs) | pass |
+| A driver counts only when python runs an existing `run-tickets/loop.py` script: not `bash`, not `python -c ... run-tickets/loop.py`, not `python other.py run-tickets/loop.py`, not `-m`, not a path that does not exist; options such as `-u` and `-X dev` are skipped, and a relative path is taken from the process's working directory | `only_python_running_the_loop_script_counts_as_a_driver` (session.rs); real processes: `real_processes_count_only_when_python_runs_the_loop_script` (session.rs, ignored, run below) | pass |
 | Relative roots: the tab's directory, script path, state dir and config path are absolute | `start_resolves_relative_roots_against_the_working_directory` | pass |
 | Two repos with the same issue number keep their own PR state; only the bound repo starts | `two_repos_with_the_same_issue_number_keep_apart` | pass |
 | A non-GitHub origin at the bound path: its slug is still shown, but there is no `github` slug and no Start | `a_non_github_origin_at_the_bound_path_has_no_start` | pass |
@@ -23,6 +23,13 @@ Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Fakes stand in for `rex`, `tm
 | An old token file is not read | `an_old_token_file_is_not_read` | pass |
 | A handoff file already there is never reused: each start reserves a new name | `a_handoff_file_already_there_is_never_reused` (session.rs) | pass |
 | Next `S` allowed after (a): the terminal refused, no pane | `a_start_the_terminal_refused_is_allowed_again` | pass |
+| Next `S` allowed after (a): the terminal command ran but refused before creating anything (no tmux server at the socket, no Rex server) | `a_start_the_terminal_refused_before_creating_anything_is_allowed_again` | pass |
+| The adapters tell a refusal before creation from an uncertain error: tmux `error connecting to` and Rex `no Rex server is running at` are refusals, other errors are unknown; a dead tmux pane is exited, a missing row is gone, a malformed row is unknown | `a_terminal_that_refused_before_creating_anything_is_told_apart` (session.rs, fake `tmux` and `rex`); real tmux: `real_tmux_refusal_and_an_exited_pane_are_told_apart` (session.rs, ignored, run below) | pass |
+| A launch is published only once its pid has a start time and holds the pane; a failed process lookup with the pane present closes the pane and frees the slot | `a_start_whose_process_cannot_be_looked_up_is_not_published` | pass |
+| The same, when the pane cannot be confirmed gone: held | `a_start_whose_process_and_pane_cannot_be_settled_stays_held` | pass |
+| A process that shows up before the deadline is published with its start time | `a_process_seen_before_the_deadline_is_published_with_its_start_time` | pass |
+| A start whose pane the terminal cannot list is not published, and is held | `a_start_whose_pane_is_not_listed_is_not_published` | pass |
+| The pid file is checked against the deadline after it is read: a reserved empty file filled late is not taken | `a_pid_file_filled_after_the_deadline_is_not_read` | pass |
 | Next `S` allowed after (b): the app closed the pane and it is gone | `a_start_whose_pane_the_app_closed_is_allowed_again` | pass |
 | Held after a failed cleanup | `a_failed_cleanup_holds_the_reservation` | pass |
 | Held after a late pane id | `a_late_pane_id_holds_the_reservation` | pass |
@@ -32,7 +39,7 @@ Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Fakes stand in for `rex`, `tm
 | Held when the pane id is queued after the deadline but before the next poll | `a_late_pane_id_queued_before_the_next_poll_holds_the_reservation` | pass |
 | A pid file written after the deadline is not taken; the pane is closed | `a_pid_written_after_the_deadline_is_not_taken` | pass |
 | The Rex reply names the new block, including the kit's `block_ids` shape | `rex_json_names_the_new_block`, `the_kit_rex_reply_names_its_block` (session.rs) | pass |
-| Rex: the session is resolved from `REX_BLOCK` with `block inspect`, and every call targets `REX_SERVER` (a fake `rex` that logs its arguments) | `rex_is_found_from_the_pane_and_targets_its_server` (session.rs) | pass |
+| Rex: the session is resolved from `REX_BLOCK` with `block inspect`, and every call targets `REX_SERVER` (a fake `rex` that logs its arguments); a block is present when `block ls -s <session> --json` lists it, gone when the list parses without it, and unknown on an error such as a bad session scope or an unparsed list | `rex_is_found_from_the_pane_and_targets_its_server` (session.rs) | pass |
 | `X` with no record: the line, no close, no signal | `stop_with_no_record_says_so_and_calls_nothing` | pass |
 | `X` after an app restart: the same, the tab stays | `stop_after_a_restart_calls_nothing` | pass |
 | `X` asks first; `n` leaves the tab | `stop_asks_first_and_n_leaves_the_tab_open` | pass |
@@ -42,17 +49,19 @@ Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Fakes stand in for `rex`, `tm
 | A tab closed by hand is retired, so Start runs again | `a_tab_closed_by_hand_is_retired_and_start_runs_again` | pass |
 | A loop whose pane and process ended is retired on refresh; `X` then calls nothing | `a_loop_whose_process_ended_is_retired_on_refresh` | pass |
 | A launch the terminal cannot place stays held: no Start, no close | `a_launch_the_terminal_cannot_place_stays_held` | pass |
+| An exited tmux pane that still holds our pid is kept, and `X` closes it | `an_exited_tmux_pane_that_still_holds_our_pid_is_stopped` | pass |
+| An exited tmux pane with another pid is retired | `an_exited_tmux_pane_with_another_pid_is_retired` | pass |
 | A close that fails says why | `stop_reports_a_close_that_fails` | pass |
 | The noted driver alive 10 s later | `stop_says_when_the_driver_still_runs` | pass |
 | A driver that ends in the wait | `stop_waits_out_a_driver_that_ends` | pass |
 | A driver pid reused during the wait is not ours | `stop_does_not_mistake_a_reused_driver_pid_for_ours` | pass |
-| Driver line: ours, other, open with no driver yet, open with the driver ended, LOOP DONE | `driver_line_names_ours_the_other_and_the_open_states` | pass |
+| Driver line: ours, other, open with no driver yet, open with the driver ended, unconfirmed when the terminal does not answer, LOOP DONE | `driver_line_names_ours_the_other_and_the_open_states` | pass |
 | A driver of ours seen by a refresh is recorded, so its end shows `driver ended` | `a_driver_seen_by_a_refresh_is_recorded` | pass |
 | An open orchestrator with another live driver shows that driver | `an_open_orchestrator_with_another_live_driver_shows_that_driver` | pass |
 | `orchestrator starting` while reserved | `the_driver_line_shows_a_start_in_progress` | pass |
 | The three config sources recorded at start | `config_source_is_the_copy_then_the_kit_file_then_defaults` | pass |
 | Real tmux, driven by keys on its own socket: `S` opens the window, the driver under it counts as ours, stale server values do not reach it, `X` and `y` close only that window | `real_tmux_starts_and_stops_a_loop_on_a_private_server` (ignored by default, run below) | pass |
-| `TestBackend` screens of each new line and the stop prompt | `screens_for_the_pr` | pass |
+| `TestBackend` screens of each new line, each new Start and Stop message, and the stop prompt | `screens_for_the_pr` | pass |
 
 The Config line and `o` are TK-2 and TK-3.
 
@@ -62,8 +71,8 @@ Command: env -u BOARD_OWNER -u BOARD_OWNER_KIND -u BOARD_NUMBER scripts/test.sh
 Exit: 0
 Output:
 ```text
-running 67 tests
-test result: ok. 65 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.49s
+running 78 tests
+test result: ok. 74 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 2.84s
 
 ok   scripts/test-agent-guard.sh
 ok   scripts/test-board.sh
@@ -83,27 +92,38 @@ Verdict: GREEN
 
 The `env -u` is there because `scripts/test-board.sh` fails 10 of its checks when `BOARD_*` is set in the caller's shell, as it is on this Mac. The same 10 fail on `origin/main` in a clean worktree, and none fail with the three unset. This PR does not touch it.
 
-## Real tmux run
+## Real tmux and python run
 
-Each test runs its own tmux server on a socket in a temp dir, detached, so no window reaches the desktop, and kills that server at the end.
+Each tmux test runs its own tmux server on a socket in a temp dir, detached, so no window reaches the desktop, and kills that server at the end.
 
 `real_tmux_closes_a_pane_only_while_it_holds_the_expected_pid` opens a pane, respawns it (the same pane id with a new pid), and asks `RealSys` to close it expecting the old pid: the pane stays. Expecting the new pid closes it, and the `base` window is left alone. Once the server is gone, the pane reads as gone.
 
+`real_tmux_refusal_and_an_exited_pane_are_told_apart` calls `RealSys::open_tab` against a socket with no server: tmux refuses before creating anything, and the start reads as refused. It then runs `sleep 1` in a pane with `remain-on-exit` on: while it runs the pane is here with its pid, once the command exits it is exited with the same pid, not gone, and a close against that pid leaves it gone.
+
 `real_tmux_starts_and_stops_a_loop_on_a_private_server` drives the app by keys. The server's global environment holds a stale `BOARD_JSON` and `RUN_TICKETS_MODEL`. The kit's `orchestrator.sh` and `loop.py` are replaced by a script that records its environment and a `loop.py` that sleeps, so the driver is a real python process under the pane. The test presses `S`, polls until the start is done, refreshes until the driver counts as ours, reads the Overview line, then presses `X` and `y` and lists the server's windows.
 
-Command: cargo test --manifest-path apps/foreman/Cargo.toml real_tmux -- --ignored --nocapture --test-threads=1
+`real_processes_count_only_when_python_runs_the_loop_script` starts three real `python3` processes from a temp repo: `.agents/skills/run-tickets/loop.py` (the loop), `-c ... run-tickets/loop.py` and `-c ... .agents/skills/run-tickets/loop.py` (decoys that only name the path). `RealSys::loop_pids` lists the loop and neither decoy. The other pid in `found` is a loop already running on this machine, outside the test.
+
+Command: cargo test --manifest-path apps/foreman/Cargo.toml -- --ignored --nocapture --test-threads=1
 Exit: 0
 Output:
 ```text
-running 2 tests
-test session::tests::real_tmux_closes_a_pane_only_while_it_holds_the_expected_pid ... pane %1 pid 59752 respawned as 59759
-close expecting 59752: Here(Some(59759))
-close expecting 59759: Gone
+running 4 tests
+test session::tests::real_processes_count_only_when_python_runs_the_loop_script ... loop 52098 decoy 52100 other 52102 found [34037, 52098]
+ok
+test session::tests::real_tmux_closes_a_pane_only_while_it_holds_the_expected_pid ... pane %1 pid 52424 respawned as 52432
+close expecting 52424: Here(Some(52432))
+close expecting 52432: Gone
 windows: base:zsh
 no server: Gone
 ok
-test tests::real_tmux_starts_and_stops_a_loop_on_a_private_server ... launch Some(Launch { project: "demo", terminal: Tmux { socket: "/var/folders/4d/v0l0kswj3275f4kcb5ybpbv80000gp/T/foreman-tk1-59741-real-tmux/tmux.sock" }, pane: "%1", pid: 59799, start_time: "Sun Dec  6 10:00:47 2026", config_source: "built-in defaults", ours_seen: true })
-ours Some(59808)
+test session::tests::real_tmux_refusal_and_an_exited_pane_are_told_apart ... missing socket: Refused("error connecting to /var/folders/4d/v0l0kswj3275f4kcb5ybpbv80000gp/T/foreman-sess-52096-tmux-states/none.sock (No such file or directory)")
+pane %1 running: Here(Some(52459))
+after its command exited: Exited(52459)
+closed against pid 52459: Ok(Gone)
+ok
+test tests::real_tmux_starts_and_stops_a_loop_on_a_private_server ... launch Some(Launch { project: "demo", terminal: Tmux { socket: "/var/folders/4d/v0l0kswj3275f4kcb5ybpbv80000gp/T/foreman-tk1-52096-real-tmux/tmux.sock" }, pane: "%1", pid: 52730, start_time: "Sun Dec  6 10:23:04 2026", config_source: "built-in defaults", ours_seen: true })
+ours Some(52738)
 stop: tab closed
 windows before stop:
 base:zsh
@@ -113,11 +133,11 @@ base:zsh
 
 ok
 
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 65 filtered out; finished in 0.31s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 74 filtered out; finished in 2.71s
 ```
 Verdict: GREEN
 
-The test also asserts the line `orchestrator open, driver pid <n>` with the driver's pid, `BOARD_OWNER=acme` and `RUN_TICKETS_STATE_DIR` in the recorded environment, no `BOARD_JSON` and no `stale-model` there, the window `base:demo orchestrator` before the stop, the message `tab closed`, and after it a server that still answers with only the `base` window.
+The key-driven test also asserts the line `orchestrator open, driver pid <n>` with the driver's pid, `BOARD_OWNER=acme` and `RUN_TICKETS_STATE_DIR` in the recorded environment, no `BOARD_JSON` and no `stale-model` there, the window `base:demo orchestrator` before the stop, the message `tab closed`, and after it a server that still answers with only the `base` window.
 
 ## Negative control
 
@@ -127,7 +147,7 @@ Command: cargo test --quiet --manifest-path apps/foreman/Cargo.toml start_uses_t
 Exit: 101
 Output:
 ```text
-thread 'tests::start_uses_the_owner_copy_for_the_orchestrator_model' (60399856) panicked at src/main.rs:1849:9:
+thread 'tests::start_uses_the_owner_copy_for_the_orchestrator_model' (60898006) panicked at src/main.rs:2020:9:
 claude got: --model
 repo-model
 /run-tickets
@@ -138,7 +158,7 @@ note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
 failures:
     tests::start_uses_the_owner_copy_for_the_orchestrator_model
 
-test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 66 filtered out; finished in 0.32s
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 77 filtered out; finished in 0.45s
 
 error: test failed, to rerun pass `--bin foreman`
 ```
@@ -148,7 +168,7 @@ Broke: sed -i.bak '/vars.insert("RUN_TICKETS_CONFIG"/d' apps/foreman/src/main.rs
 
 ## Screens
 
-`TestBackend` at 110 by 30, written as SVG by `FOREMAN_SHOTS=docs/verification/foreman-start-stop cargo test --manifest-path apps/foreman/Cargo.toml screens_for_the_pr`. Each file is checked for its line before it is written.
+`TestBackend` at 110 by 30, written as SVG by `FOREMAN_SHOTS=docs/verification/foreman-start-stop cargo test --manifest-path apps/foreman/Cargo.toml screens_for_the_pr`. The test checks each file for its line before writing it. Each message in the table below was also found whole in its SVG's text, so none is cut off at the screen's edge. Shots 14 to 38 cover the other new Start and Stop messages and the unconfirmed line, each made by the scenario that produces it.
 
 | File | Shows |
 |---|---|
@@ -160,13 +180,38 @@ Broke: sed -i.bak '/vars.insert("RUN_TICKETS_CONFIG"/d' apps/foreman/src/main.rs
 | [6-stop-prompt.svg](foreman-start-stop/6-stop-prompt.svg) | `stop the loop of demo? y/n` |
 | [7-stop-tab-closed.svg](foreman-start-stop/7-stop-tab-closed.svg) | `tab closed; no driver of ours was seen` |
 | [8-stop-driver-still-runs.svg](foreman-start-stop/8-stop-driver-still-runs.svg) | `driver pid 5000 still runs: stop it from a terminal` |
-| [9-start-held.svg](foreman-start-stop/9-start-held.svg) | `start failed: cannot confirm the tab is gone` |
+| [9-start-held.svg](foreman-start-stop/9-start-held.svg) | `start failed: cannot confirm the tab is gone` (the reply named no pane) |
 | [10-start-not-bound.svg](foreman-start-stop/10-start-not-bound.svg) | `acme/demo is not the board's repo (FOREMAN_BOARD_REPO)` |
 | [11-keys.svg](foreman-start-stop/11-keys.svg) | the keys list with `S, X` |
 | [12-stop-no-record.svg](foreman-start-stop/12-stop-no-record.svg) | `cannot confirm the tab this app started: nothing stopped` |
-| [13-stop-close-fails.svg](foreman-start-stop/13-stop-close-fails.svg) | `could not close the tab: the terminal refused` |
+| [13-stop-close-fails.svg](foreman-start-stop/13-stop-close-fails.svg) | `could not close the tab: the terminal refused` (a representative close error) |
+| [14-start-refused-open.svg](foreman-start-stop/14-start-refused-open.svg) | `the project is starting or open in this run` |
+| [15-start-refused-driver.svg](foreman-start-stop/15-start-refused-driver.svg) | `a driver runs for this repo (pid 9)` |
+| [16-start-refused-unsaved.svg](foreman-start-stop/16-start-refused-unsaved.svg) | `the config is not saved: s saves it, u drops it` |
+| [17-start-refused-no-repo.svg](foreman-start-stop/17-start-refused-no-repo.svg) | `no repo found for this project, so no loop can start` |
+| [18-start-refused-no-orchestrator.svg](foreman-start-stop/18-start-refused-no-orchestrator.svg) | `no orchestrator.sh in this repo, so no loop can start` |
+| [19-start-refused-no-terminal.svg](foreman-start-stop/19-start-refused-no-terminal.svg) | `no Rex and no tmux, so there is no tab to open` |
+| [20-start-refused-board-empty.svg](foreman-start-stop/20-start-refused-board-empty.svg) | `the board is not set: BOARD_OWNER is empty or your-login` |
+| [21-start-refused-board-placeholder.svg](foreman-start-stop/21-start-refused-board-placeholder.svg) | `the board is not set: BOARD_OWNER is empty or your-login` |
+| [22-start-refused-no-slug.svg](foreman-start-stop/22-start-refused-no-slug.svg) | `no GitHub repo known for this project, so it is not the board's repo` |
+| [23-started.svg](foreman-start-stop/23-started.svg) | `started the loop for demo` |
+| [24-start-no-pid-tab-closed.svg](foreman-start-stop/24-start-no-pid-tab-closed.svg) | `start failed: no pid within 10 s, the tab is closed` |
+| [25-start-process-unconfirmed.svg](foreman-start-stop/25-start-process-unconfirmed.svg) | `start failed: no process confirmed, the tab is closed` |
+| [26-start-terminal-refused.svg](foreman-start-stop/26-start-terminal-refused.svg) | `start failed: error connecting to /tmp/t (No such file or directory)` (a representative refusal: no tmux server at the socket) |
+| [27-start-reply-unknown-held.svg](foreman-start-stop/27-start-reply-unknown-held.svg) | `start failed: cannot confirm the tab is gone` (the terminal exited non-zero with `Error: request timed out`) |
+| [28-start-other-project-open.svg](foreman-start-stop/28-start-other-project-open.svg) | `demo is starting or open in this run, on the same board` |
+| [29-start-other-project-held.svg](foreman-start-stop/29-start-other-project-held.svg) | `start failed for demo: cannot confirm the tab is gone` |
+| [30-start-outside-overview.svg](foreman-start-stop/30-start-outside-overview.svg) | `S starts a loop from the Overview` |
+| [31-stop-outside-overview.svg](foreman-start-stop/31-stop-outside-overview.svg) | `X stops a loop from the Overview` |
+| [32-stop-answered-no.svg](foreman-start-stop/32-stop-answered-no.svg) | `nothing stopped` |
+| [33-start-no-project.svg](foreman-start-stop/33-start-no-project.svg) | `no project to start` |
+| [34-stop-no-project.svg](foreman-start-stop/34-stop-no-project.svg) | `no project to stop` |
+| [35-stop-tab-closed-driver-ended.svg](foreman-start-stop/35-stop-tab-closed-driver-ended.svg) | `tab closed` (a driver of ours was seen and ended during the wait) |
+| [36-stop-still-open.svg](foreman-start-stop/36-stop-still-open.svg) | `could not close the tab: it is still open` (tmux still lists the pane with our pid after the close) |
+| [37-stop-no-answer.svg](foreman-start-stop/37-stop-no-answer.svg) | `could not close the tab: the terminal did not say it is gone` (the presence query after the close has no answer) |
+| [38-open-unconfirmed.svg](foreman-start-stop/38-open-unconfirmed.svg) | `orchestrator unconfirmed: no reply` |
 
 ## Not covered
 
-- No real Rex tab was opened: Rex has no private detached server, so a tab would reach the desktop of a machine a person is using. The `rex` arguments are checked with a fake `rex` that logs them, and the reply shapes come from the real `rex block inspect --json` and the kit's own reply. Still untested here: the real `rex window new`, `rex block inspect -s` and `rex block close` against a live session. See "Needs a human" in the PR.
+- No real Rex tab was opened: Rex has no private detached server, so a tab would reach the desktop of a machine a person is using. The `rex` arguments are checked with a fake `rex` that logs them, and the reply shapes come from the real `rex block inspect --json` and the kit's own reply. Still untested here: the real `rex window new`, `rex block ls -s` and `rex block close` against a live session. See "Needs a human" in the PR.
 - Whether the started driver counts as ours, and whether closing the tab ends it, are the spec's open questions for TK-4.
