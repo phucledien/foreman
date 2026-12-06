@@ -1,0 +1,8 @@
+foreman: 0 need you, 2 in flight, driver pid 2243
+slate: 6 need you, 0 in flight, no driver
+  SL-02 pr #29 needs you: escalate
+  SL-20 pr #99 waits for your merge: AGENTS.md, scripts/test-test.sh, scripts/test.sh
+  SL-51 pr #121 needs you: escalate
+  SL-52 pr #124 needs you: escalate
+  SL-60 pr #127 needs you: escalate
+  SL-49 pr #131 needs you: escalate

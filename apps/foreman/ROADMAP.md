@@ -2,7 +2,7 @@
 
 This is the list of what the terminal app must do before it matches what it was started for. A ticked box means it is on `main` today. Each open box says how to tell it is done.
 
-Last checked against `main` on 2026-12-05.
+Last checked against `main` on 2026-12-06.
 
 ## The goal
 
@@ -17,7 +17,7 @@ The orchestrator, the implementers and the reviewers are below that line. They a
 
 ## Where it is today
 
-Foreman watches a loop and edits who runs each role. It cannot start a loop, send a message, hold a chat or filter anything for a main session. Those are the next three groups below.
+Foreman watches a loop, edits who runs each role, starts and stops a project's loop, opens a waiting row in the browser, and names the file a loop it started reads. It cannot send a message, hold a chat or filter anything for a main session. Those are the next groups below.
 
 ## 1. See the loop
 
@@ -39,7 +39,7 @@ Foreman watches a loop and edits who runs each role. It cannot start a loop, sen
 
 ## 3. What the main session stands on
 
-Nothing in this group is built. These are the actions the main session needs under it, not screens for steering agents by hand.
+`S`, `X` and `o` are built and their tests pass; the boxes below stay open until a live run on the bound board shows them. The rest are the actions the main session needs under it, not screens for steering agents by hand.
 
 - [ ] Start and stop a project's loop. Done when one key starts the orchestrator through the kit's own start script, the Overview shows it running, and one key stops it.
 - [ ] The app can pass a line down. Done when the app can send a line to a project's orchestrator, or through it to a ticket's agent, with `agent.sh tell`, and the send shows in the log. The main session uses this. There is no box for you to type to an agent.
