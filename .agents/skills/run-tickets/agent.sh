@@ -105,15 +105,42 @@ tmux_server_pid() { tmux display-message -p '#{pid}' 2>/dev/null; }
 
 tmux_server_socket() { tmux display-message -p '#{socket_path}' 2>/dev/null; }
 
-tmux_at() {
-    local h=$1 sock
-    shift
-    sock="$(started_field "$h" 3 2>/dev/null || true)"
-    if [ -n "$sock" ] && [ "$sock" != - ]; then
-        tmux -S "$sock" "$@"
-    else
-        tmux "$@"
+tmux_gone_msg() {
+    case "$1" in *"No such file or directory"* | *"Connection refused"* | *"no server running"*) return 0 ;; esac
+    return 1
+}
+
+tmux_panes_at() {
+    local res
+    if res="$(tmux -S "$1" list-panes -a -F '#{pane_id}' 2>&1)"; then
+        printf '%s\n' "$res"
+        return 0
     fi
+    tmux_gone_msg "$res"
+}
+
+tmux_record() {
+    local cur
+    [ -f "$out/started" ] || return 1
+    cur="$(tmux_server_pid || true)"
+    awk -v h="$1" -v cur="$cur" '$1 == h { last = $2 " " (NF >= 3 ? $3 : "-"); if (cur != "" && $2 == cur) mine = last } END { if (mine != "") print mine; else if (last != "") print last; else exit 1 }' "$out/started"
+}
+
+tmux_at() {
+    local h=$1 rec pid sock
+    shift
+    if ! rec="$(tmux_record "$h")"; then
+        tmux "$@"
+        return
+    fi
+    read -r pid sock <<<"$rec"
+    if [ "$sock" = - ]; then
+        [ "$pid" = - ] || [ "$(tmux_server_pid)" = "$pid" ] || return 1
+        tmux "$@"
+        return
+    fi
+    [ "$(tmux -S "$sock" display-message -p '#{pid}' 2>/dev/null)" = "$pid" ] || return 1
+    tmux -S "$sock" "$@"
 }
 
 label_tmux_pane() {
@@ -265,7 +292,7 @@ open_headless() {
 
 open_agent() {
     local label=$1 dir=$2 prompt=$3 beside=$4 mode=$tool pane="" ref=""
-    beside="$(resolve_beside "$beside")"
+    beside="$(resolve_beside "$beside")" || return 1
     if [ "$harness" != claude ]; then
         open_headless "$label" "$dir" "$prompt" "$beside"
         return
@@ -302,7 +329,6 @@ open_agent() {
             echo "agent: tmux did not open a pane for $label" >&2
             return 1
         fi
-        [ -z "$beside" ] || label_tmux_pane "$pane" "$label"
         echo "tmux:$pane"
         ;;
     plain)
@@ -360,7 +386,7 @@ remember() {
 }
 
 started_field() {
-    [ -f "$out/started" ] && awk -v h="$1" -v n="$2" '$1 == h { if (n <= NF) print $n; found = 1 } END { if (!found) exit 1 }' "$out/started"
+    [ -f "$out/started" ] && awk -v h="$1" -v n="$2" '$1 == h { v = (n <= NF ? $n : ""); found = 1 } END { if (!found) exit 1; print v }' "$out/started"
 }
 
 gone() {
@@ -370,11 +396,19 @@ gone() {
 }
 
 close_pane() {
-    local p=$1 pid sock pane win left
+    local p=$1 pid sock pane win left info spid panes
     case "$p" in
     rex:*)
-        win="$(rex block inspect -s "${REX_SESSION:-}" "${p#rex:}" --json 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["block"]["window_id"])' 2>/dev/null)" || win=""
-        [ -n "$win" ] || return 0
+        if ! info="$(rex block inspect -s "${REX_SESSION:-}" "${p#rex:}" --json 2>&1)"; then
+            case "$info" in *"not found"*) return 0 ;; esac
+            echo "agent: rex could not look up ${p#rex:}, nothing closed; run close again" >&2
+            return 1
+        fi
+        win="$(printf '%s\n' "$info" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["block"]["window_id"])' 2>/dev/null)" || win=""
+        if [ -z "$win" ]; then
+            echo "agent: rex gave no window for ${p#rex:}, nothing closed; run close again" >&2
+            return 1
+        fi
         rex block close -s "${REX_SESSION:-}" "${p#rex:}" >/dev/null 2>&1 || {
             echo "agent: rex did not close ${p#rex:}" >&2
             return 1
@@ -395,16 +429,30 @@ close_pane() {
             echo "agent: $p has no pane id, not closing anything" >&2
             return 1
         fi
-        if ! tmux -S "$sock" display-message -p '#{pid}' >/dev/null 2>&1; then
-            return 0
+        [ -n "$sock" ] && [ "$sock" != - ] || {
+            echo "agent: $p has no tmux socket, not closing it" >&2
+            return 1
+        }
+        if ! spid="$(tmux -S "$sock" display-message -p '#{pid}' 2>&1)"; then
+            tmux_gone_msg "$spid" && return 0
+            echo "agent: could not reach the tmux server at $sock, nothing closed; run close again" >&2
+            return 1
         fi
-        if [ "$(tmux -S "$sock" display-message -p '#{pid}' 2>/dev/null)" != "$pid" ]; then
+        if [ "$spid" != "$pid" ]; then
             echo "agent: the tmux server for $pane changed, not closing it" >&2
             return 1
         fi
-        tmux -S "$sock" list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx "$pane" || return 0
+        if ! panes="$(tmux_panes_at "$sock")"; then
+            echo "agent: could not list the panes at $sock, nothing closed; run close again" >&2
+            return 1
+        fi
+        printf '%s\n' "$panes" | grep -qx "$pane" || return 0
         tmux -S "$sock" kill-pane -t "$pane" 2>/dev/null || true
-        if tmux -S "$sock" list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx "$pane"; then
+        if ! panes="$(tmux_panes_at "$sock")"; then
+            echo "agent: could not check that $pane closed; run close again" >&2
+            return 1
+        fi
+        if printf '%s\n' "$panes" | grep -qx "$pane"; then
             echo "agent: tmux did not close $pane" >&2
             return 1
         fi
@@ -421,11 +469,29 @@ close_pane_of() {
 }
 
 close_agent() {
-    local h=$1 tag pid started sock
+    local h=$1 tag pid started sock rec
     case "$h" in rex:* | tmux:* | plain:*) ;; *) echo "agent: unknown handle $h" >&2; exit 2 ;; esac
-    if [ "${h#tmux:}" != "$h" ] && ! tmux_pane_ok "${h#tmux:}"; then
-        echo "agent: no pane id in $h, nothing closed" >&2
-        exit 2
+    if [ "${h#tmux:}" != "$h" ]; then
+        tmux_pane_ok "${h#tmux:}" || {
+            echo "agent: no pane id in $h, nothing closed" >&2
+            exit 2
+        }
+        if rec="$(tmux_record "$h")"; then
+            read -r tag sock <<<"$rec"
+            [ "$sock" != - ] || sock="$(tmux_server_socket)"
+            if [ -z "$sock" ]; then
+                gone "$h" && return 0
+                echo "agent: no tmux server to close $h on" >&2
+                return 1
+            fi
+            close_pane "tmux:$tag|$sock|${h#tmux:}" || return 1
+            for _ in 1 2 3 4 5 6 7 8 9 10; do gone "$h" && return 0; sleep 0.2; done
+            echo "agent: $h is still there after close" >&2
+            return 1
+        fi
+        gone "$h" && return 0
+        echo "agent: $h was not started by agent.sh, nothing closed" >&2
+        return 1
     fi
     if gone "$h"; then
         close_pane_of "$h" || return 1
@@ -435,12 +501,6 @@ close_agent() {
     case "$h" in
     rex:*)
         close_pane "$h" || return 1
-        ;;
-    tmux:*)
-        sock="$(started_field "$h" 3 2>/dev/null || true)"
-        [ "$sock" = - ] && sock=""
-        [ -n "$sock" ] || sock="$(tmux_server_socket)"
-        close_pane "tmux:$tag|$sock|${h#tmux:}" || return 1
         ;;
     plain:*)
         read -r pid started <"$out/${h#plain:}.pid" || true
