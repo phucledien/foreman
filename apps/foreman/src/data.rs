@@ -122,6 +122,7 @@ pub struct Project {
     pub state_dir: PathBuf,
     pub repo: Option<PathBuf>,
     pub slug: Option<String>,
+    pub github: Option<String>,
     pub log: Vec<String>,
     pub tickets: Vec<Ticket>,
     pub in_handles: Vec<String>,
@@ -325,20 +326,24 @@ fn run(cmd: &str, args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-fn slug_of(repo: &Path) -> Option<String> {
-    let url = run("git", &["-C", &repo.to_string_lossy(), "remote", "get-url", "origin"])?;
+pub fn slug_from_url(url: &str) -> Option<String> {
+    let url = url.trim().trim_end_matches(".git");
+    let rest = url.strip_prefix("https://github.com/").or_else(|| url.strip_prefix("git@github.com:"))?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    (parts.len() == 2 && parts.iter().all(|p| !p.is_empty())).then(|| format!("{}/{}", parts[0], parts[1]))
+}
+
+fn origin_of(repo: &Path) -> Option<String> {
+    run("git", &["-C", &repo.to_string_lossy(), "remote", "get-url", "origin"])
+}
+
+fn slug_of(url: &str) -> Option<String> {
     let tail = url.trim_end_matches(".git").rsplit(['/', ':']).take(2).collect::<Vec<_>>();
     (tail.len() == 2).then(|| format!("{}/{}", tail[1], tail[0]))
 }
 
-fn driver_for(repo: &Path) -> Option<u32> {
-    let pids = run("pgrep", &["-f", "run-tickets/loop.py"])?;
-    let want = format!("n{}", repo.to_string_lossy());
-    pids.lines().filter_map(|p| p.trim().parse::<u32>().ok()).find(|pid| {
-        let pid = pid.to_string();
-        run("ps", &["-o", "comm=", "-p", &pid]).is_some_and(|c| c.to_lowercase().contains("python"))
-            && run("lsof", &["-a", "-d", "cwd", "-p", &pid, "-Fn"]).is_some_and(|o| o.lines().any(|l| l == want))
-    })
+pub fn driver_for(repo: &Path) -> Option<u32> {
+    crate::session::repo_driver(&crate::session::RealSys::new(), repo)
 }
 
 impl Project {
@@ -346,7 +351,8 @@ impl Project {
         let dir_name = state_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let name = dir_name.trim_end_matches("-loop").to_string();
         let repo = Some(projects.join(&name)).filter(|p| p.join(".git").exists());
-        let mut p = Project { name, state_dir: state_dir.to_path_buf(), slug: repo.as_deref().and_then(slug_of), repo, config_root: config_root.to_path_buf(), ..Default::default() };
+        let origin = repo.as_deref().and_then(origin_of);
+        let mut p = Project { name, state_dir: state_dir.to_path_buf(), slug: origin.as_deref().and_then(slug_of), github: origin.as_deref().and_then(slug_from_url), repo, config_root: config_root.to_path_buf(), ..Default::default() };
         p.refresh();
         p
     }
