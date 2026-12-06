@@ -234,10 +234,12 @@ fn draw_config(f: &mut Frame, app: &App, area: Rect) {
     let body = pane(f, area, "Config: who runs each role", &repo);
     let mut lines = vec![Line::raw("")];
     if let Some(text) = app.config_line(p) {
-        let color = match app.driver_state(p) {
-            DriverState::Ours(_) => FOAM,
-            DriverState::Other(_) | DriverState::OpenNoDriver => GOLD,
-            _ => DIM,
+        let color = if text.starts_with("The running loop reads") {
+            FOAM
+        } else if text.starts_with("the loop started here") {
+            DIM
+        } else {
+            GOLD
         };
         lines.push(Line::styled(format!(" {text}"), s().fg(color)));
         lines.push(Line::raw(""));

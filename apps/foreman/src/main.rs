@@ -58,6 +58,7 @@ pub struct App {
     pub starting: Option<Starting>,
     pub pending_stop: bool,
     pub ours: Option<u32>,
+    pub matched: Option<u32>,
     pub live: Option<Live>,
     tx: Sender<(String, HashMap<String, String>)>,
     rx: Receiver<(String, HashMap<String, String>)>,
@@ -145,6 +146,7 @@ impl App {
             starting: None,
             pending_stop: false,
             ours: None,
+            matched: None,
             live: None,
             tx,
             rx,
@@ -206,6 +208,15 @@ impl App {
     }
 
     pub fn config_line(&self, p: &Project) -> Option<String> {
+        if let Some(l) = &self.launch
+            && l.project == p.name
+            && self.matched.is_some()
+        {
+            return Some(format!("The running loop reads: {}", l.config_source));
+        }
+        if self.starting.as_ref().is_some_and(|s| s.project == p.name) && p.driver_pid.is_some() {
+            return Some("which file this driver reads is not known".into());
+        }
         match self.driver_state(p) {
             DriverState::Ours(_) => self.launch.as_ref().map(|l| format!("The running loop reads: {}", l.config_source)),
             DriverState::Other(_) => Some("which file this driver reads is not known".into()),
@@ -467,6 +478,7 @@ impl App {
                 if live == Live::Ended {
                     self.launch = None;
                     self.ours = None;
+                    self.matched = None;
                 }
                 self.message = "cannot confirm the tab this app started: nothing stopped".into();
                 return;
@@ -496,6 +508,7 @@ impl App {
             Presence::Here(Some(pid)) | Presence::Exited(pid) if tmux && pid != l.pid => {
                 self.launch = None;
                 self.ours = None;
+                self.matched = None;
                 self.message = "cannot confirm the tab this app started: nothing stopped".into();
                 return;
             }
@@ -510,6 +523,7 @@ impl App {
         }
         self.launch = None;
         self.ours = None;
+        self.matched = None;
         if let Some((pid, Some(started))) = noted {
             let deadline = Instant::now() + Duration::from_millis(self.sys.stop_ms());
             loop {
@@ -552,14 +566,16 @@ impl App {
         if self.live == Some(Live::Ended) {
             self.launch = None;
             self.ours = None;
+            self.matched = None;
             self.live = None;
         }
     }
 
     pub fn observe(&mut self) {
         self.retire();
-        self.ours = self.launch.as_ref().filter(|_| self.live == Some(Live::Open)).and_then(|l| self.ours_driver(l));
-        if self.ours.is_some()
+        self.matched = self.launch.as_ref().and_then(|l| self.ours_driver(l));
+        self.ours = self.matched.filter(|_| self.live == Some(Live::Open));
+        if self.matched.is_some()
             && let Some(l) = &mut self.launch
         {
             l.ours_seen = true;
@@ -2659,6 +2675,11 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         std::fs::write(path, text).unwrap();
     }
 
+    fn shows(screen: &str, want: &str) -> bool {
+        let squash = |t: &str| t.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+        squash(screen).contains(&squash(want))
+    }
+
     fn config_screen(app: &mut App) -> String {
         press_key(app, KeyCode::Char('4'));
         let s = screen(app);
@@ -2671,17 +2692,18 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         let (dir, mut app, _) = config_app("cfg-defaults", &|_| {});
         let p = app.current().unwrap();
         assert_eq!(app.config_line(p).as_deref(), Some("The running loop reads: built-in defaults"));
-        assert!(config_screen(&mut app).contains(" The running loop reads: built-in defaults"));
+        assert!(shows(&config_screen(&mut app), "The running loop reads: built-in defaults"));
         let _ = std::fs::remove_dir_all(&dir);
 
         let (dir, mut app, _) = config_app("cfg-kit", &|p| write_file(&kit_file(p), "[roles.reviewer]\nharness = \"codex\"\n"));
         let p = app.current().unwrap();
         let want = format!("The running loop reads: {}", data::for_eyes(&kit_file(p)));
         assert_eq!(app.config_line(p).as_deref(), Some(want.as_str()));
-        assert!(config_screen(&mut app).contains(" The running loop reads: "));
+        let s = config_screen(&mut app);
+        assert!(shows(&s, &want), "{want}\n{s}");
         let _ = std::fs::remove_dir_all(&dir);
 
-        let (dir, app, sys) = config_app("cfg-own", &|p| {
+        let (dir, mut app, sys) = config_app("cfg-own", &|p| {
             write_file(&kit_file(p), "[roles.reviewer]\nharness = \"codex\"\n");
             write_file(&p.own_config().unwrap(), "[roles.reviewer]\nharness = \"claude\"\n");
         });
@@ -2690,6 +2712,8 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         let want = format!("The running loop reads: {}", data::for_eyes(&own));
         assert_eq!(app.config_line(p).as_deref(), Some(want.as_str()));
         assert_eq!(sys.calls.lock().unwrap()[0].env.get("RUN_TICKETS_CONFIG").map(PathBuf::from), Some(own));
+        let s = config_screen(&mut app);
+        assert!(shows(&s, &want), "{want}\n{s}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2711,7 +2735,7 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         app.observe();
         assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some(want.as_str()));
         let s = screen(&mut app);
-        assert!(s.contains(" The running loop reads: ") && s.contains("On screen: your own file"), "{s}");
+        assert!(shows(&s, &want) && s.contains("On screen: your own file"), "{want}\n{s}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2760,15 +2784,53 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
     }
 
     #[test]
+    fn a_pending_start_beside_another_live_driver_says_not_known_and_keeps_the_reservation() {
+        let (dir, p, env, sys) = scenario("cfg-pending-other");
+        *sys.handoff.lock().unwrap() = Duration::from_secs(10);
+        sys.cfg.lock().unwrap().pid = None;
+        let mut app = App::with(vec![p], env, sys.clone());
+        app.start_loop();
+        assert!(app.starting.is_some(), "{}", app.message);
+        assert_eq!(app.config_line(app.current().unwrap()), None);
+        app.projects[0].driver_pid = Some(6000);
+        assert_eq!(app.driver_state(app.current().unwrap()), DriverState::Starting);
+        assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some("which file this driver reads is not known"));
+        let s = config_screen(&mut app);
+        assert!(shows(&s, "which file this driver reads is not known"), "{s}");
+        press_key(&mut app, KeyCode::Char('S'));
+        assert_eq!(app.message, "the project is starting or open in this run");
+        assert!(app.starting.is_some());
+        assert_eq!(sys.calls.lock().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_driver_of_ours_names_its_file_while_the_pane_is_unconfirmed() {
+        let (dir, mut app, sys) = config_app("cfg-pane-unknown", &|p| write_file(&kit_file(p), "[roles.reviewer]\nharness = \"codex\"\n"));
+        let want = format!("The running loop reads: {}", data::for_eyes(&kit_file(app.current().unwrap())));
+        sys.cfg.lock().unwrap().presence = Some(Presence::Unknown);
+        app.projects[0].driver_pid = Some(5000);
+        app.observe();
+        assert_eq!(app.live, Some(Live::Unknown));
+        assert_eq!(app.ours, None);
+        assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some(want.as_str()));
+        let s = config_screen(&mut app);
+        assert!(shows(&s, &want) && !s.contains("is not known"), "{want}\n{s}");
+        press_key(&mut app, KeyCode::Char('X'));
+        press_key(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.message, "cannot confirm the tab this app started: nothing stopped");
+        assert!(sys.closed.lock().unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn screens_for_config() {
         let shots = std::env::var("FOREMAN_SHOTS").ok().map(PathBuf::from);
         let keep = |name: &str, want: &str, app: &mut App| {
             assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some(want).filter(|w| !w.is_empty()), "{name}");
             press_key(app, KeyCode::Char('4'));
             let s = screen(app);
-            if !want.is_empty() {
-                assert!(s.contains(&format!(" {}", want.split(": ").next().unwrap())), "{name} lacks {want}:\n{s}");
-            }
+            assert!(shows(&s, want), "{name} lacks {want}:\n{s}");
             if let Some(dir) = &shots {
                 std::fs::create_dir_all(dir).unwrap();
                 std::fs::write(dir.join(format!("{name}.svg")), svg(app)).unwrap();
