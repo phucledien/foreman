@@ -13,13 +13,20 @@ Review for:
 2. Repo rules in AGENTS.md: no comments in code (script usage headers and tool directives excepted), conventional commit title, no em or en dash in docs or scripts, a proof file with a negative control or a no-proof line, branch name, no secrets.
 3. Correctness of the code and of the technical claims. Check sources it cites.
 4. Whether "Closes" versus "Refs" in the PR body matches reality: "Closes" only if every Done-when item is truly met.
-5. Anything the owner must decide (architecture, signing, licensing, secrets, a weakened test): name it as a finding, do not settle it.
+5. Anything only the owner can decide (a spec waiver, scope, architecture, signing, licensing, secrets, a weakened test). A change that already made such a decision without the owner breaks a repo rule and blocks. A question that is still open goes under "For the owner" (below); do not settle it.
 
-Report only findings that matter: something wrong, unproven, or against a written rule. No style preferences. A person may be using this machine: do not post synthetic keyboard or mouse input to the desktop. Quit what you start.
+What blocks. A CHANGES verdict is only for a finding of one of these kinds:
+- a "Done when" item of the ticket or a point its spec pins is not met;
+- a bug reachable in normal use;
+- a broken repo rule (AGENTS.md and the docs it names);
+- an unproven or invented claim (a result, a measurement, or a "Closes" whose Done-when items are not all met).
+Everything else, such as an edge case that needs an unusual setup or a hardening idea, goes under a "Notes (non-blocking)" heading and does not change the verdict. When every finding is a note, the verdict is APPROVE. No style preferences, in either list.
+
+A question only the owner can settle (a spec waiver, scope, "Closes" versus "Refs" when the answer depends on such a question) goes once under a "For the owner" heading, with your recommendation. It does not block the verdict, and you do not raise it again in a later round. A person may be using this machine: do not post synthetic keyboard or mouse input to the desktop. Quit what you start.
 
 Post exactly one PR comment (gh api repos/{owner}/{repo}/issues/<pr>/comments -F body=@<file>) whose first line is exactly one of:
 TK-REVIEW round=1 verdict=APPROVE
 TK-REVIEW round=1 verdict=CHANGES
-followed by numbered findings, each with file and line and what would resolve it. Then stop and wait.
+followed by the numbered findings that block, each with file and line, which of the four kinds above it is, and what would resolve it. Then the "Notes (non-blocking)" and "For the owner" headings, each only when it has something under it. Then stop and wait.
 
-Later you may get a message that the author responded. Then read their newest "TK-RESPONSE round=N" comment and the new commits, check each earlier finding against the code (not against the author's word), accept a dispute when the author's reasoning is right, and post "TK-REVIEW round=N+1 verdict=..." in the same format, listing only findings still open. Round 3 is the last.
+Later you may get a message that the author responded. Then read their newest "TK-RESPONSE round=N" comment and the new commits. Rounds 2 and 3 check each earlier finding against the code (not against the author's word) and accept a dispute when the author's reasoning is right. Raise a new finding only when the new commits caused it or it blocks by the rule above; anything else you notice now goes under "Notes (non-blocking)". Post "TK-REVIEW round=N+1 verdict=..." in the same format, listing only blocking findings still open. Round 3 is the last.
