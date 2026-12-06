@@ -9,13 +9,13 @@ Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Each test loads its project t
 | `o` on a selected waiting row opens its PR on `github.com/<slug>`, else its issue | `o_opens_the_pr_of_a_waiting_row_else_its_issue` (main.rs) | pass |
 | No number: `no PR or issue known for <id>`, no browser call | `o_on_a_row_with_no_number_calls_no_browser` (main.rs) | pass |
 | Non-GitHub origin: `no GitHub repo known for <project>`, no browser call, though the broad slug is still shown | `o_with_a_non_github_origin_calls_no_browser` (main.rs) | pass |
-| The origin is read when `o` is pressed: an origin moved from github.com to gitlab.com opens nothing and says `no GitHub repo known for demo`; moved back to github.com, it opens the new slug | `o_follows_an_origin_changed_after_start` (main.rs) | pass |
+| The origin is read when `o` is pressed: an origin moved from github.com to gitlab.com opens nothing and says `no GitHub repo known for demo`, both on the next `o` and after `r` then `o`; moved back to github.com, it opens the new slug | `o_follows_an_origin_changed_after_start` (main.rs) | pass |
 | Failure: `could not open <url>` | `o_reports_a_failed_open` (main.rs) | pass |
 | An in-flight row selected: no browser call | `o_on_an_in_flight_row_calls_no_browser` (main.rs) | pass |
 | Outside the Overview, with nothing waiting, or with no project: no browser call | `o_outside_the_overview_or_with_nothing_waiting_calls_no_browser` (main.rs) | pass |
 | Two repos with the same PR number each open their own slug | `o_opens_each_repo_with_its_own_slug_for_the_same_number` (main.rs) | pass |
 | The real opener gets the URL as one argument; its error, or an opener that does not run, is a failure | `the_opener_gets_the_url_and_its_failure_is_reported` (session.rs, fake `open`) | pass |
-| At 80 columns the whole `could not open <url>` line shows, with only the current view's tab beside it; with no message all four tabs show; a line too long even for that shows alone | `the_open_lines_fit_at_80_columns` (main.rs) | pass |
+| At 80 columns the whole `could not open <url>` line shows, with only the current view's tab beside it; with no message all four tabs show; a line too long even for that shows alone at 100 columns, and at 80 columns wraps onto two lines that hold all of `could not open https://github.com/an-organization-name/a-rather-long-repository/pull/12345` | `the_open_lines_fit_at_80_columns` (main.rs) | pass |
 | Each line on screen, and `o` in the keys list | `screens_for_open` (main.rs) | pass |
 
 ## Green run
@@ -74,9 +74,37 @@ Verdict: RED, as expected
 
 Broke: sed -i.bak 's/p\.github_now()/p.slug.clone()/' apps/foreman/src/main.rs && rm apps/foreman/src/main.rs.bak (changed: apps/foreman/src/main.rs). Restored with git checkout; the tree is clean and the test is green again (exit 0).
 
+### Negative control: a long line at 80 columns
+
+Break: the bottom bar is held to one line, so a message wider than the screen is cut, as before round 2. The test's check that the last two rows hold the whole long line fails, showing the row that ends at `a-rather-long-repositor`.
+
+Command: cargo test --quiet --manifest-path apps/foreman/Cargo.toml the_open_lines_fit_at_80_columns
+Exit: 101
+Output:
+```text
+failures:
+
+---- tests::the_open_lines_fit_at_80_columns stdout ----
+
+thread 'tests::the_open_lines_fit_at_80_columns' (62551095) panicked at src/main.rs:2382:9:
+                                                  │                               could not open https://github.com/an-organization-name/a-rather-long-repositor
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::the_open_lines_fit_at_80_columns
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 95 filtered out; finished in 0.14s
+
+error: test failed, to rerun pass `--bin foreman`
+```
+Verdict: RED, as expected
+
+Broke: sed -i.bak 's/clamp(1, 3)/clamp(1, 1)/' apps/foreman/src/ui.rs && rm apps/foreman/src/ui.rs.bak (changed: apps/foreman/src/ui.rs). Restored with git checkout; the tree is clean and the test is green again (exit 0).
+
 ## Screens
 
-`TestBackend` at 110 by 30 (shot 8 at 80 by 30), written as SVG by `FOREMAN_OPEN_SHOTS=<abs path>/docs/verification/foreman-open cargo test --manifest-path apps/foreman/Cargo.toml screens_for_open`. The test checks each screen for its line before writing it.
+`TestBackend` at 110 by 30 (shots 8 and 11 at 80 by 30), written as SVG by `FOREMAN_OPEN_SHOTS=<abs path>/docs/verification/foreman-open cargo test --manifest-path apps/foreman/Cargo.toml screens_for_open`. The test checks each screen for its line before writing it.
 
 | Shot | Line |
 |---|---|
@@ -90,6 +118,7 @@ Broke: sed -i.bak 's/p\.github_now()/p.slug.clone()/' apps/foreman/src/main.rs &
 | [8-could-not-open-80-columns](foreman-open/8-could-not-open-80-columns.svg) | `could not open https://github.com/acme/demo/pull/365` at 80 columns |
 | [9-outside-overview](foreman-open/9-outside-overview.svg) | `o opens a row from the Overview` |
 | [10-no-project](foreman-open/10-no-project.svg) | `no project to open` |
+| [11-long-url-80-columns](foreman-open/11-long-url-80-columns.svg) | `could not open https://github.com/an-organization-name/a-rather-long-repository/pull/12345` wrapped onto two lines at 80 columns |
 
 ## Not covered
 
