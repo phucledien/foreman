@@ -13,7 +13,8 @@ Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Fakes stand in for `rex`, `tm
 | Each refusal opens nothing: open or starting in this run, a driver runs, unsaved Config, no repo, no `orchestrator.sh`, no Rex and no tmux, board empty or `your-login`, slug not `FOREMAN_BOARD_REPO`, no slug | `start_refuses_each_condition_and_opens_nothing` | pass |
 | One slot for the board: another project cannot start while one is starting, open or held, and the first record is kept | `a_second_project_on_the_same_board_cannot_take_the_slot` | pass |
 | The driver check at Start looks at the processes now, not at the last refresh; another repo's driver does not count | `start_checks_the_repo_driver_now_and_not_the_last_refresh` | pass |
-| A driver counts only when python runs an existing `run-tickets/loop.py` script: not `bash`, not `python -c ... run-tickets/loop.py`, not `python other.py run-tickets/loop.py`, not `-m`, not a path that does not exist; options such as `-u` and `-X dev` are skipped, and a relative path is taken from the process's working directory | `only_python_running_the_loop_script_counts_as_a_driver` (session.rs); real processes: `real_processes_count_only_when_python_runs_the_loop_script` (session.rs, ignored, run below) | pass |
+| A driver counts only when python runs an existing `run-tickets/loop.py` script: not `bash`, not `python -c ... run-tickets/loop.py`, not `python other.py run-tickets/loop.py`, not `-m`, not `-`, not a path that does not exist; options such as `-u` and `-X dev` are skipped, `--` ends the options so `python3 -- <path>/run-tickets/loop.py` counts, and a relative path is taken from the process's working directory | `only_python_running_the_loop_script_counts_as_a_driver` (session.rs); real processes: `real_processes_count_only_when_python_runs_the_loop_script` (session.rs, ignored, run below) | pass |
+| Overview, Start and Stop share one driver check (`session::repo_driver`): a decoy that only names the path is not shown or matched for the repo, and the `--` form is | `the_shared_driver_check_matches_the_repo_and_skips_decoys` (session.rs, fake `pgrep`, `ps`, `lsof`); the Overview's `data::driver_for` on real processes: `real_processes_count_only_when_python_runs_the_loop_script` | pass |
 | Relative roots: the tab's directory, script path, state dir and config path are absolute | `start_resolves_relative_roots_against_the_working_directory` | pass |
 | Two repos with the same issue number keep their own PR state; only the bound repo starts | `two_repos_with_the_same_issue_number_keep_apart` | pass |
 | A non-GitHub origin at the bound path: its slug is still shown, but there is no `github` slug and no Start | `a_non_github_origin_at_the_bound_path_has_no_start` | pass |
@@ -24,7 +25,7 @@ Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Fakes stand in for `rex`, `tm
 | A handoff file already there is never reused: each start reserves a new name | `a_handoff_file_already_there_is_never_reused` (session.rs) | pass |
 | Next `S` allowed after (a): the terminal refused, no pane | `a_start_the_terminal_refused_is_allowed_again` | pass |
 | Next `S` allowed after (a): the terminal command ran but refused before creating anything (no tmux server at the socket, no Rex server) | `a_start_the_terminal_refused_before_creating_anything_is_allowed_again` | pass |
-| The adapters tell a refusal before creation from an uncertain error: tmux `error connecting to` and Rex `no Rex server is running at` are refusals, other errors are unknown; a dead tmux pane is exited, a missing row is gone, a malformed row is unknown | `a_terminal_that_refused_before_creating_anything_is_told_apart` (session.rs, fake `tmux` and `rex`); real tmux: `real_tmux_refusal_and_an_exited_pane_are_told_apart` (session.rs, ignored, run below) | pass |
+| The adapters tell a refusal before creation from an uncertain error: tmux `error connecting to` and Rex `no Rex server is running at` are refusals of a new tab, other errors are unknown; a dead tmux pane is exited, a missing row is gone, a malformed row is unknown; for a recorded pane, a tmux socket that cannot be reached (`error connecting to`) is unknown and only `no server running on` is gone | `a_terminal_that_refused_before_creating_anything_is_told_apart` (session.rs, fake `tmux` and `rex`); real tmux: `real_tmux_refusal_and_an_exited_pane_are_told_apart` (session.rs, ignored, run below) | pass |
 | A launch is published only once its pid has a start time and holds the pane; a failed process lookup with the pane present closes the pane and frees the slot | `a_start_whose_process_cannot_be_looked_up_is_not_published` | pass |
 | The same, when the pane cannot be confirmed gone: held | `a_start_whose_process_and_pane_cannot_be_settled_stays_held` | pass |
 | A process that shows up before the deadline is published with its start time | `a_process_seen_before_the_deadline_is_published_with_its_start_time` | pass |
@@ -37,6 +38,7 @@ Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Fakes stand in for `rex`, `tm
 | Held when the terminal's reply is inconclusive (non-zero exit or an unparsed reply) | `an_inconclusive_reply_holds_the_reservation`, `an_unparsed_rex_reply_is_not_a_refusal` (session.rs) | pass |
 | Held when the cleanup query cannot say the pane is gone | `an_inconclusive_cleanup_query_holds_the_reservation` | pass |
 | Held when the pane id is queued after the deadline but before the next poll | `a_late_pane_id_queued_before_the_next_poll_holds_the_reservation` | pass |
+| Published when the pane id and the pid file both arrived before the deadline but the poll comes after it (the inverse of the two rows above and below) | `a_start_whose_handoffs_arrived_in_time_is_published_after_a_late_poll` | pass |
 | A pid file written after the deadline is not taken; the pane is closed | `a_pid_written_after_the_deadline_is_not_taken` | pass |
 | The Rex reply names the new block, including the kit's `block_ids` shape | `rex_json_names_the_new_block`, `the_kit_rex_reply_names_its_block` (session.rs) | pass |
 | Rex: the session is resolved from `REX_BLOCK` with `block inspect`, and every call targets `REX_SERVER` (a fake `rex` that logs its arguments); a block is present when `block ls -s <session> --json` lists it, gone when the list parses without it, and unknown on an error such as a bad session scope or an unparsed list | `rex_is_found_from_the_pane_and_targets_its_server` (session.rs) | pass |
@@ -49,7 +51,9 @@ Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Fakes stand in for `rex`, `tm
 | A tab closed by hand is retired, so Start runs again | `a_tab_closed_by_hand_is_retired_and_start_runs_again` | pass |
 | A loop whose pane and process ended is retired on refresh; `X` then calls nothing | `a_loop_whose_process_ended_is_retired_on_refresh` | pass |
 | A launch the terminal cannot place stays held: no Start, no close | `a_launch_the_terminal_cannot_place_stays_held` | pass |
-| An exited tmux pane that still holds our pid is kept, and `X` closes it | `an_exited_tmux_pane_that_still_holds_our_pid_is_stopped` | pass |
+| A retained tmux pane whose orchestrator exited with our pid is kept, distinct from a missing pane, and shown as `orchestrator ended, tab left open`; `X` closes it against that pid | `an_exited_orchestrator_shows_as_ended_and_x_closes_its_retained_pane` | pass |
+| `X` leaves a retained pane alone once it no longer holds the recorded pid | `x_leaves_a_retained_pane_that_no_longer_holds_the_recorded_pid` | pass |
+| `S` treats an exited orchestrator as ended and starts | `start_treats_an_exited_orchestrator_as_ended` | pass |
 | An exited tmux pane with another pid is retired | `an_exited_tmux_pane_with_another_pid_is_retired` | pass |
 | A close that fails says why | `stop_reports_a_close_that_fails` | pass |
 | The noted driver alive 10 s later | `stop_says_when_the_driver_still_runs` | pass |
@@ -71,8 +75,8 @@ Command: env -u BOARD_OWNER -u BOARD_OWNER_KIND -u BOARD_NUMBER scripts/test.sh
 Exit: 0
 Output:
 ```text
-running 78 tests
-test result: ok. 74 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 2.84s
+running 82 tests
+test result: ok. 78 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 3.09s
 
 ok   scripts/test-agent-guard.sh
 ok   scripts/test-board.sh
@@ -98,32 +102,39 @@ Each tmux test runs its own tmux server on a socket in a temp dir, detached, so 
 
 `real_tmux_closes_a_pane_only_while_it_holds_the_expected_pid` opens a pane, respawns it (the same pane id with a new pid), and asks `RealSys` to close it expecting the old pid: the pane stays. Expecting the new pid closes it, and the `base` window is left alone. Once the server is gone, the pane reads as gone.
 
-`real_tmux_refusal_and_an_exited_pane_are_told_apart` calls `RealSys::open_tab` against a socket with no server: tmux refuses before creating anything, and the start reads as refused. It then runs `sleep 1` in a pane with `remain-on-exit` on: while it runs the pane is here with its pid, once the command exits it is exited with the same pid, not gone, and a close against that pid leaves it gone.
+`real_tmux_refusal_and_an_exited_pane_are_told_apart` calls `RealSys::open_tab` against a socket with no server: tmux refuses before creating anything, and the start reads as refused. It then runs `sleep 1` in a pane with `remain-on-exit` on. While it runs the pane is here with its pid. With the socket moved aside the pane is unknown, not gone, and once the socket is put back the same pane answers. Once the command exits the pane is exited with the same pid, not gone; a close against another pid leaves it, and a close against its pid leaves it gone. After the server is killed with its socket left, tmux says `no server running on` and the pane is gone; with the socket removed too it is unknown.
 
 `real_tmux_starts_and_stops_a_loop_on_a_private_server` drives the app by keys. The server's global environment holds a stale `BOARD_JSON` and `RUN_TICKETS_MODEL`. The kit's `orchestrator.sh` and `loop.py` are replaced by a script that records its environment and a `loop.py` that sleeps, so the driver is a real python process under the pane. The test presses `S`, polls until the start is done, refreshes until the driver counts as ours, reads the Overview line, then presses `X` and `y` and lists the server's windows.
 
-`real_processes_count_only_when_python_runs_the_loop_script` starts three real `python3` processes from a temp repo: `.agents/skills/run-tickets/loop.py` (the loop), `-c ... run-tickets/loop.py` and `-c ... .agents/skills/run-tickets/loop.py` (decoys that only name the path). `RealSys::loop_pids` lists the loop and neither decoy. The other pid in `found` is a loop already running on this machine, outside the test.
+`real_processes_count_only_when_python_runs_the_loop_script` starts four real `python3` processes from a temp repo: `.agents/skills/run-tickets/loop.py` (the loop), `-- .agents/skills/run-tickets/loop.py` (the `--` form), and `-c ... run-tickets/loop.py` and `-c ... .agents/skills/run-tickets/loop.py` (decoys that only name the path). `RealSys::loop_pids` lists the loop and the `--` form and neither decoy. The Overview's `data::driver_for`, which goes through the same check, finds nothing for the repo while only the decoys run, and the `--` form once it runs. The other pid in `found` is a loop already running on this machine, outside the test.
 
 Command: cargo test --manifest-path apps/foreman/Cargo.toml -- --ignored --nocapture --test-threads=1
 Exit: 0
 Output:
 ```text
 running 4 tests
-test session::tests::real_processes_count_only_when_python_runs_the_loop_script ... loop 52098 decoy 52100 other 52102 found [34037, 52098]
+test session::tests::real_processes_count_only_when_python_runs_the_loop_script ... loop 68844 dashed 68210 decoy 67966 other 67968 found [12308, 68210, 68844]
+overview with decoys only: None
+overview with the -- form: Some(68210)
 ok
-test session::tests::real_tmux_closes_a_pane_only_while_it_holds_the_expected_pid ... pane %1 pid 52424 respawned as 52432
-close expecting 52424: Here(Some(52432))
-close expecting 52432: Gone
+test session::tests::real_tmux_closes_a_pane_only_while_it_holds_the_expected_pid ... pane %1 pid 69147 respawned as 69155
+close expecting 69147: Here(Some(69155))
+close expecting 69155: Gone
 windows: base:zsh
 no server: Gone
 ok
-test session::tests::real_tmux_refusal_and_an_exited_pane_are_told_apart ... missing socket: Refused("error connecting to /var/folders/4d/v0l0kswj3275f4kcb5ybpbv80000gp/T/foreman-sess-52096-tmux-states/none.sock (No such file or directory)")
-pane %1 running: Here(Some(52459))
-after its command exited: Exited(52459)
-closed against pid 52459: Ok(Gone)
+test session::tests::real_tmux_refusal_and_an_exited_pane_are_told_apart ... missing socket: Refused("error connecting to /var/folders/4d/v0l0kswj3275f4kcb5ybpbv80000gp/T/foreman-sess-67964-tmux-states/none.sock (No such file or directory)")
+pane %1 running: Here(Some(69194))
+socket moved aside: Unknown
+socket put back: Here(Some(69194))
+after its command exited: Exited(69194)
+closed against pid 69195: Ok(Exited(69194))
+closed against pid 69194: Ok(Gone)
+server killed, socket left: Gone
+socket removed: Unknown
 ok
-test tests::real_tmux_starts_and_stops_a_loop_on_a_private_server ... launch Some(Launch { project: "demo", terminal: Tmux { socket: "/var/folders/4d/v0l0kswj3275f4kcb5ybpbv80000gp/T/foreman-tk1-52096-real-tmux/tmux.sock" }, pane: "%1", pid: 52730, start_time: "Sun Dec  6 10:23:04 2026", config_source: "built-in defaults", ours_seen: true })
-ours Some(52738)
+test tests::real_tmux_starts_and_stops_a_loop_on_a_private_server ... launch Some(Launch { project: "demo", terminal: Tmux { socket: "/var/folders/4d/v0l0kswj3275f4kcb5ybpbv80000gp/T/foreman-tk1-67964-real-tmux/tmux.sock" }, pane: "%1", pid: 70205, start_time: "Sun Dec  6 10:40:49 2026", config_source: "built-in defaults", ours_seen: true })
+ours Some(70212)
 stop: tab closed
 windows before stop:
 base:zsh
@@ -133,7 +144,7 @@ base:zsh
 
 ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 74 filtered out; finished in 2.71s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 78 filtered out; finished in 4.29s
 ```
 Verdict: GREEN
 
@@ -210,6 +221,7 @@ Broke: sed -i.bak '/vars.insert("RUN_TICKETS_CONFIG"/d' apps/foreman/src/main.rs
 | [36-stop-still-open.svg](foreman-start-stop/36-stop-still-open.svg) | `could not close the tab: it is still open` (tmux still lists the pane with our pid after the close) |
 | [37-stop-no-answer.svg](foreman-start-stop/37-stop-no-answer.svg) | `could not close the tab: the terminal did not say it is gone` (the presence query after the close has no answer) |
 | [38-open-unconfirmed.svg](foreman-start-stop/38-open-unconfirmed.svg) | `orchestrator unconfirmed: no reply` |
+| [39-orchestrator-ended-tab-left-open.svg](foreman-start-stop/39-orchestrator-ended-tab-left-open.svg) | `orchestrator ended, tab left open` (the orchestrator exited and tmux keeps its pane with our pid) |
 
 ## Not covered
 
