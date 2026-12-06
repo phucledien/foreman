@@ -9,7 +9,8 @@
 #       in the branch's worktree, on the harness (claude, codex or opencode) and the
 #       model that agents.toml names for the role (agents.py; the file lists the
 #       environment names that override it for one run).
-#       Prints a handle for the agent. With --beside the agent opens next to that one.
+#       Prints a handle for the agent. With --beside the agent opens next to that one;
+#       a --beside pane that is gone or on another tmux server fails the start.
 #   agent.sh tell <handle> <message>
 #       gives <message> to a waiting agent. Nothing is sent, and it exits 1, while the
 #       agent works or shows a dialog; it exits 3 when the agent is gone.
@@ -21,19 +22,24 @@
 #       left there; in tmux it kills the pane; in plain mode it stops the background
 #       session if one runs. Exit 0 when the agent is gone afterwards, also when it was
 #       gone already; exit 1, with nothing closed, for a handle agent.sh did not start
-#       (it keeps a list of the handles it printed).
+#       (it keeps a list of the handles it printed); exit 1, with the record kept, when
+#       its pane could not be looked up or closed, so close can be run again.
 #   agent.sh --help
 #
 # The tool is RUN_TICKETS_TOOL when set, else found from the environment:
 #   rex    REX_SESSION is set. A tab per agent ("<id> <role>"), --beside is a split.
 #   tmux   TMUX is set. A window per agent, --beside is a split of that pane.
+#          A tmux handle is resolved on the current tmux server, so several tmux
+#          servers with reused pane ids are not supported yet.
 #   plain  anything else, any terminal or none. No panes: the agent runs headless
 #          (claude -p) in the background, its output goes to a log file, and tell
 #          resumes its session. Follow it with: tail -f <log> (the path is printed).
-# A codex or opencode agent is always headless, with a plain handle, whatever the
-# tool: codex exec and opencode run, their events as JSON lines in the log, and tell
-# resumes the session whose id the first of those lines gave. --beside is dropped for
-# it, and for an agent that would open beside one.
+# A codex or opencode agent always runs headless (codex exec, opencode run), its
+# events as JSON lines in the log, and tell resumes the session whose id the first of
+# those lines gave. Its handle is plain whatever the tool. In rex or tmux it also gets
+# a labelled tab or pane that tails the log, so it shows the agent working and
+# --beside opens the reviewer beside it. That tab takes no typing: a message goes
+# through tell's resume, not the keyboard. Close ends the background run and its tab.
 # Another multiplexer (herdr, orca, zellij) works as plain today. To give it panes, add
 # a case to open_agent, tell_agent, agent_busy and close_agent below: open a pane running
 # a command in a directory, type text plus Return into it, read its screen, and close it.
@@ -97,6 +103,133 @@ case "$tool" in rex | tmux | plain) ;; *) echo "agent: unknown tool \"$tool\" (r
 
 first_block() { python3 -I -c 'import json,sys; print(json.load(sys.stdin)["block_ids"][0])'; }
 
+tmux_pane_ok() { [[ $1 =~ ^%[0-9]+$ ]]; }
+
+tmux_server_pid() { tmux display-message -p '#{pid}' 2>/dev/null; }
+
+tmux_server_socket() { tmux display-message -p '#{socket_path}' 2>/dev/null; }
+
+tmux_gone_msg() {
+    case "$1" in *"No such file or directory"* | *"Connection refused"* | *"no server running"*) return 0 ;; esac
+    return 1
+}
+
+tmux_panes_at() {
+    local res
+    if res="$(tmux -S "$1" list-panes -a -F '#{pane_id}' 2>&1)"; then
+        printf '%s\n' "$res"
+        return 0
+    fi
+    tmux_gone_msg "$res"
+}
+
+tmux_record() {
+    local cur
+    [ -f "$out/started" ] || return 1
+    cur="$(tmux_server_pid || true)"
+    awk -v h="$1" -v cur="$cur" '$1 == h { last = $2 " " (NF >= 3 ? $3 : "-"); if (cur != "" && $2 == cur) mine = last } END { if (mine != "") print mine; else if (last != "") print last; else exit 1 }' "$out/started"
+}
+
+tmux_at() {
+    local h=$1 rec pid sock
+    shift
+    if ! rec="$(tmux_record "$h")"; then
+        tmux "$@"
+        return
+    fi
+    read -r pid sock <<<"$rec"
+    if [ "$sock" = - ]; then
+        [ "$pid" = - ] || [ "$(tmux_server_pid)" = "$pid" ] || return 1
+        tmux "$@"
+        return
+    fi
+    [ "$(tmux -S "$sock" display-message -p '#{pid}' 2>/dev/null)" = "$pid" ] || return 1
+    tmux -S "$sock" "$@"
+}
+
+label_tmux_pane() {
+    tmux select-pane -t "$1" -T "$2" 2>/dev/null || true
+    tmux set-option -w -t "$1" pane-border-status top 2>/dev/null || true
+    tmux set-option -w -t "$1" pane-border-format ' #{?pane_title,#{pane_title},#{window_name}} ' 2>/dev/null || true
+}
+
+pane_of() {
+    [ -f "$out/${1#plain:}.pane" ] || return 0
+    cat "$out/${1#plain:}.pane"
+}
+
+resolve_beside() {
+    local h=$1 ref="" spid sock pane
+    [ -n "$h" ] || return 0
+    case "$h" in
+    rex:*) ref=$h ;;
+    tmux:*) ref=$h ;;
+    plain:*) ref="$(pane_of "$h")" ;;
+    esac
+    [ -n "$ref" ] || return 0
+    case "$tool:$ref" in
+    rex:rex:*)
+        printf '%s\n' "$ref"
+        ;;
+    tmux:tmux:*)
+        case "$ref" in
+        *'|'*)
+            IFS='|' read -r spid sock pane <<< "${ref#tmux:}"
+            if [ "$spid" != "$(tmux_server_pid)" ] || [ "$sock" != "$(tmux_server_socket)" ]; then
+                echo "agent: the pane to sit beside is on another tmux server" >&2
+                return 1
+            fi
+            ;;
+        *) pane="${ref#tmux:}" ;;
+        esac
+        if ! tmux_pane_ok "$pane" || ! tmux list-panes -a -F '#{pane_id}' 2>/dev/null | grep -qx "$pane"; then
+            echo "agent: the pane to sit beside is gone" >&2
+            return 1
+        fi
+        printf 'tmux:%s\n' "$pane"
+        ;;
+    esac
+}
+
+open_view() {
+    local label=$1 dir=$2 log=$3 beside=$4 pane="" ref=""
+    # shellcheck disable=SC2016
+    local tailer='exec tail -f "$1"'
+    case "$tool" in
+    rex)
+        if [ -n "$beside" ]; then
+            ref="$(rex split -s "$REX_SESSION" -b "${beside#rex:}" --split=right --label "$label" --focus=false -c "$dir" --json \
+                -- bash -c "$tailer" _ "$log" | first_block | sed 's/^/rex:/')" || ref=""
+        else
+            ref="$(rex window new -s "$REX_SESSION" "$label" -c "$dir" --focus=false --json \
+                -- bash -c "$tailer" _ "$log" | first_block | sed 's/^/rex:/')" || ref=""
+        fi
+        case "$ref" in
+        rex:block:*) printf '%s\n' "$ref" ;;
+        *)
+            echo "agent: rex did not open a view for $label" >&2
+            return 1
+            ;;
+        esac
+        ;;
+    tmux)
+        if [ -n "$beside" ]; then
+            pane="$(tmux split-window -d -h -t "${beside#tmux:}" -c "$dir" -P -F '#{pane_id}' \
+                bash -c "$tailer" _ "$log")" || pane=""
+        else
+            pane="$(tmux new-window -d -n "$label" -c "$dir" -P -F '#{pane_id}' \
+                bash -c "$tailer" _ "$log")" || pane=""
+        fi
+        if ! tmux_pane_ok "$pane"; then
+            echo "agent: tmux did not open a view for $label" >&2
+            return 1
+        fi
+        [ -z "$beside" ] || label_tmux_pane "$pane" "$label"
+        printf 'tmux:%s|%s|%s\n' "$(tmux_server_pid)" "$(tmux_server_socket)" "$pane"
+        ;;
+    esac
+}
+
 run_headless() { # run_headless <key> <session or empty> <text> <label>: becomes the harness
     local key=$1 session=$2 text=$3 label=$4 pick=""
     [ -z "$model" ] || pick="-m $model"
@@ -131,41 +264,79 @@ sys.exit(1)' "$out/$1.log" "$([ "$harness" = codex ] && echo thread_id || echo s
     esac
 }
 
-open_agent() { # open_agent <label> <dir> <prompt file> <beside or empty>
-    local label=$1 dir=$2 prompt=$3 beside=$4 key pane mode=$tool
-    [ "$harness" = claude ] || mode=plain
+open_headless() {
+    local label=$1 dir=$2 prompt=$3 beside=$4 key pane="" pid
+    key="$(python3 -I -c 'import uuid; print(uuid.uuid4())')"
+    printf '%s\n' "$dir" >"$out/$key.dir"
+    printf '%s\n' "$model" >"$out/$key.model"
+    printf '%s\n' "$harness" >"$out/$key.harness"
+    : >"$out/$key.log"
+    (run_headless "$key" "" "$(cat "$prompt")" "$label") >"$out/$key.log" 2>&1 </dev/null &
+    save_pid "$key" $!
+    if [ "$tool" != plain ]; then
+        if ! pane="$(open_view "$label" "$dir" "$out/$key.log" "$beside")"; then
+            read -r pid _ <"$out/$key.pid" || true
+            if [ -n "$pid" ]; then
+                kill "$pid" 2>/dev/null || true
+                for _ in 1 2 3 4 5 6 7 8 9 10; do
+                    kill -0 "$pid" 2>/dev/null || break
+                    sleep 0.1
+                done
+                kill -9 "$pid" 2>/dev/null || true
+            fi
+            rm -f "$out/$key.pid" "$out/$key.pane"
+            echo "agent: no $tool view for $label; the run was stopped" >&2
+            return 1
+        fi
+        printf '%s\n' "$pane" >"$out/$key.pane"
+    fi
+    echo "agent: $label runs headless on $harness, follow it with: tail -f $out/$key.log" >&2
+    echo "plain:$key"
+}
+
+open_agent() {
+    local label=$1 dir=$2 prompt=$3 beside=$4 mode=$tool pane="" ref=""
+    beside="$(resolve_beside "$beside")" || return 1
+    if [ "$harness" != claude ]; then
+        open_headless "$label" "$dir" "$prompt" "$beside"
+        return
+    fi
     case "$beside" in "$mode":*) ;; *) beside="" ;; esac
     # shellcheck disable=SC2016
     local runner='exec env $6 "$1" --model "$2" $4 -n "$5" "$(cat "$3")"'
     case "$mode" in
     rex)
         if [ -n "$beside" ]; then
-            rex split -s "$REX_SESSION" -b "${beside#rex:}" --split=right --label "$label" --focus=false -c "$dir" --keep-open --json \
-                -- bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label" "$claude_limits" | first_block | sed 's/^/rex:/'
+            ref="$(rex split -s "$REX_SESSION" -b "${beside#rex:}" --split=right --label "$label" --focus=false -c "$dir" --keep-open --json \
+                -- bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label" "$claude_limits" | first_block | sed 's/^/rex:/')" || ref=""
         else
-            rex window new -s "$REX_SESSION" "$label" -c "$dir" --keep-open --focus=false --json \
-                -- bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label" "$claude_limits" | first_block | sed 's/^/rex:/'
+            ref="$(rex window new -s "$REX_SESSION" "$label" -c "$dir" --keep-open --focus=false --json \
+                -- bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label" "$claude_limits" | first_block | sed 's/^/rex:/')" || ref=""
         fi
+        case "$ref" in
+        rex:block:*) printf '%s\n' "$ref" ;;
+        *)
+            echo "agent: rex did not open a pane for $label" >&2
+            return 1
+            ;;
+        esac
         ;;
     tmux)
         if [ -n "$beside" ]; then
             pane="$(tmux split-window -d -h -t "${beside#tmux:}" -c "$dir" -P -F '#{pane_id}' \
-                bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label" "$claude_limits")"
+                bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label" "$claude_limits")" || pane=""
         else
             pane="$(tmux new-window -d -n "$label" -c "$dir" -P -F '#{pane_id}' \
-                bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label" "$claude_limits")"
+                bash -c "$runner" run "$claude_bin" "$model" "$prompt" "${RUN_TICKETS_FLAGS:-}" "$label" "$claude_limits")" || pane=""
+        fi
+        if ! tmux_pane_ok "$pane"; then
+            echo "agent: tmux did not open a pane for $label" >&2
+            return 1
         fi
         echo "tmux:$pane"
         ;;
     plain)
-        key="$(python3 -I -c 'import uuid; print(uuid.uuid4())')"
-        printf '%s\n' "$dir" >"$out/$key.dir"
-        printf '%s\n' "$model" >"$out/$key.model"
-        printf '%s\n' "$harness" >"$out/$key.harness"
-        (run_headless "$key" "" "$(cat "$prompt")" "$label") >"$out/$key.log" 2>&1 </dev/null &
-        save_pid "$key" $!
-        echo "agent: $label runs headless on $harness, follow it with: tail -f $out/$key.log" >&2
-        echo "plain:$key"
+        open_headless "$label" "$dir" "$prompt" ""
         ;;
     esac
 }
@@ -191,7 +362,11 @@ agent_busy() {
         screen_state "$screen"
         ;;
     tmux:*)
-        screen="$(tmux capture-pane -p -t "${h#tmux:}" 2>/dev/null)" || return 3
+        tmux_pane_ok "${h#tmux:}" || {
+            echo "agent: no pane id in $h" >&2
+            exit 2
+        }
+        screen="$(tmux_at "$h" capture-pane -p -t "${h#tmux:}" 2>/dev/null)" || return 3
         screen_state "$screen"
         ;;
     plain:*)
@@ -204,13 +379,18 @@ agent_busy() {
 }
 
 remember() {
-    local h=$1 tag=-
-    case "$h" in tmux:*) tag="$(tmux display-message -p -t "${h#tmux:}" '#{pid}' 2>/dev/null)" || tag=- ;; esac
-    printf '%s %s\n' "$h" "${tag:--}" >>"$out/started"
+    local h=$1 tag=- sock=-
+    case "$h" in
+    tmux:*)
+        tag="$(tmux_server_pid)" || tag=-
+        sock="$(tmux_server_socket)" || sock=-
+        ;;
+    esac
+    printf '%s %s %s\n' "$h" "${tag:--}" "${sock:--}" >>"$out/started"
 }
 
-started_tag() {
-    [ -f "$out/started" ] && awk -v h="$1" '$1 == h { t = $2 } END { if (t == "") exit 1; print t }' "$out/started"
+started_field() {
+    [ -f "$out/started" ] && awk -v h="$1" -v n="$2" '$1 == h { v = (n <= NF ? $n : ""); found = 1 } END { if (!found) exit 1; print v }' "$out/started"
 }
 
 gone() {
@@ -219,25 +399,116 @@ gone() {
     case "$1" in plain:*) [ "$rc" -ne 0 ] ;; *) [ "$rc" -eq 3 ] ;; esac
 }
 
-close_agent() {
-    local h=$1 tag win left pid started
-    case "$h" in rex:* | tmux:* | plain:*) ;; *) echo "agent: unknown handle $h" >&2; exit 2 ;; esac
-    gone "$h" && return 0
-    tag="$(started_tag "$h")" || { echo "agent: $h was not started by agent.sh, nothing closed" >&2; return 1; }
-    case "$h" in
+close_pane() {
+    local p=$1 pid sock pane win left info spid panes
+    case "$p" in
     rex:*)
-        win="$(rex block inspect -s "$REX_SESSION" "${h#rex:}" --json 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["block"]["window_id"])' 2>/dev/null)" || win=""
-        rex block close -s "$REX_SESSION" "${h#rex:}" >/dev/null 2>&1 || true
-        if [ -n "$win" ] && left="$(rex block ls -s "$REX_SESSION" -w "$win" -q 2>/dev/null)" && [ -z "$left" ]; then
-            rex window close -s "$REX_SESSION" "$win" >/dev/null 2>&1 || true
+        if ! info="$(rex block inspect -s "${REX_SESSION:-}" "${p#rex:}" --json 2>&1)"; then
+            case "$info" in *"not found"*) return 0 ;; esac
+            echo "agent: rex could not look up ${p#rex:}, nothing closed; run close again" >&2
+            return 1
+        fi
+        win="$(printf '%s\n' "$info" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["block"]["window_id"])' 2>/dev/null)" || win=""
+        if [ -z "$win" ]; then
+            echo "agent: rex gave no window for ${p#rex:}, nothing closed; run close again" >&2
+            return 1
+        fi
+        rex block close -s "${REX_SESSION:-}" "${p#rex:}" >/dev/null 2>&1 || {
+            echo "agent: rex did not close ${p#rex:}" >&2
+            return 1
+        }
+        if [ -n "$win" ] && left="$(rex block ls -s "${REX_SESSION:-}" -w "$win" -q 2>/dev/null)" && [ -z "$left" ]; then
+            rex window close -s "${REX_SESSION:-}" "$win" >/dev/null 2>&1 || true
         fi
         ;;
     tmux:*)
-        [ "$(tmux display-message -p -t "${h#tmux:}" '#{pid}' 2>/dev/null)" = "$tag" ] || return 0
-        tmux kill-pane -t "${h#tmux:}" 2>/dev/null || true
+        case "$p" in
+        *'|'*) IFS='|' read -r pid sock pane <<< "${p#tmux:}" ;;
+        *)
+            echo "agent: $p has no tmux server record, not closing it" >&2
+            return 1
+            ;;
+        esac
+        if ! tmux_pane_ok "$pane"; then
+            echo "agent: $p has no pane id, not closing anything" >&2
+            return 1
+        fi
+        [ -n "$sock" ] && [ "$sock" != - ] || {
+            echo "agent: $p has no tmux socket, not closing it" >&2
+            return 1
+        }
+        if ! spid="$(tmux -S "$sock" display-message -p '#{pid}' 2>&1)"; then
+            tmux_gone_msg "$spid" && return 0
+            echo "agent: could not reach the tmux server at $sock, nothing closed; run close again" >&2
+            return 1
+        fi
+        if [ "$spid" != "$pid" ]; then
+            echo "agent: the tmux server for $pane changed, not closing it" >&2
+            return 1
+        fi
+        if ! panes="$(tmux_panes_at "$sock")"; then
+            echo "agent: could not list the panes at $sock, nothing closed; run close again" >&2
+            return 1
+        fi
+        printf '%s\n' "$panes" | grep -qx "$pane" || return 0
+        tmux -S "$sock" kill-pane -t "$pane" 2>/dev/null || true
+        if ! panes="$(tmux_panes_at "$sock")"; then
+            echo "agent: could not check that $pane closed; run close again" >&2
+            return 1
+        fi
+        if printf '%s\n' "$panes" | grep -qx "$pane"; then
+            echo "agent: tmux did not close $pane" >&2
+            return 1
+        fi
+        ;;
+    esac
+}
+
+close_pane_of() {
+    local pane
+    pane="$(pane_of "$1")"
+    [ -n "$pane" ] || return 0
+    close_pane "$pane" || return 1
+    rm -f "$out/${1#plain:}.pane"
+}
+
+close_agent() {
+    local h=$1 tag pid started sock rec
+    case "$h" in rex:* | tmux:* | plain:*) ;; *) echo "agent: unknown handle $h" >&2; exit 2 ;; esac
+    if [ "${h#tmux:}" != "$h" ]; then
+        tmux_pane_ok "${h#tmux:}" || {
+            echo "agent: no pane id in $h, nothing closed" >&2
+            exit 2
+        }
+        if rec="$(tmux_record "$h")"; then
+            read -r tag sock <<<"$rec"
+            [ "$sock" != - ] || sock="$(tmux_server_socket)"
+            if [ -z "$sock" ]; then
+                gone "$h" && return 0
+                echo "agent: no tmux server to close $h on" >&2
+                return 1
+            fi
+            close_pane "tmux:$tag|$sock|${h#tmux:}" || return 1
+            for _ in 1 2 3 4 5 6 7 8 9 10; do gone "$h" && return 0; sleep 0.2; done
+            echo "agent: $h is still there after close" >&2
+            return 1
+        fi
+        gone "$h" && return 0
+        echo "agent: $h was not started by agent.sh, nothing closed" >&2
+        return 1
+    fi
+    if gone "$h"; then
+        close_pane_of "$h" || return 1
+        return 0
+    fi
+    tag="$(started_field "$h" 2)" || { echo "agent: $h was not started by agent.sh, nothing closed" >&2; return 1; }
+    case "$h" in
+    rex:*)
+        close_pane "$h" || return 1
         ;;
     plain:*)
         read -r pid started <"$out/${h#plain:}.pid" || true
+        close_pane_of "$h" || return 1
         kill "$pid" 2>/dev/null || true
         for _ in 1 2 3 4 5 6 7 8 9 10; do gone "$h" && break; sleep 0.2; done
         gone "$h" || kill -9 "$pid" 2>/dev/null || true
@@ -248,7 +519,7 @@ close_agent() {
     return 1
 }
 
-tell_agent() { # tell_agent <handle> <message>
+tell_agent() {
     local h=$1 msg=$2 key session
     case "$h" in
     rex:*)
@@ -256,8 +527,8 @@ tell_agent() { # tell_agent <handle> <message>
         rex send-key -s "$REX_SESSION" -b "${h#rex:}" enter
         ;;
     tmux:*)
-        tmux send-keys -t "${h#tmux:}" -l -- "$msg"
-        tmux send-keys -t "${h#tmux:}" Enter
+        tmux_at "$h" send-keys -t "${h#tmux:}" -l -- "$msg"
+        tmux_at "$h" send-keys -t "${h#tmux:}" Enter
         ;;
     plain:*)
         key="${h#plain:}"

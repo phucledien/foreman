@@ -163,8 +163,8 @@ Edit the file, or change a role in Foreman's Config view. Foreman never writes y
 | Role | Claude Code | codex | opencode |
 |---|---|---|---|
 | Orchestrator | yes | no | no |
-| Implementer | yes, in a tab, a pane or headless | yes, headless | yes, headless |
-| Reviewer | yes, in a tab, a pane or headless | yes, headless | yes, headless |
+| Implementer | yes, in a tab, a pane or headless | yes, in a tab or headless | yes, in a tab or headless |
+| Reviewer | yes, in a tab, a pane or headless | yes, in a tab or headless | yes, in a tab or headless |
 
 The skills live in `.agents/skills/` as plain markdown and scripts, and `.claude/skills` is a link to that folder so Claude Code reads the same files. What is still tied to Claude Code: the orchestrator (it needs the skill, a background task for the driver and a watch on its log) and the guard hook in `.claude/settings.json`. The git hooks in `.githooks/` bind every tool and person.
 
@@ -228,7 +228,7 @@ I built this loop for my own projects and run it on them. It is a working kit, n
 - **Design by ticket is weak.** Agents build to the written ask. Visual work needs a design file to cite and your eye before the merge.
 - **Not yet proven:** running the driver as a background task of the orchestrator, with the log watch, is the newest instruction in the playbook and has not been through a long run.
 - **The tests cover the scripts**, with fakes. Starting and messaging a real agent in a real terminal is proven by use only.
-- **A codex or opencode agent is tested with fakes only.** No real session of either has been started or resumed by the loop, and the two token limits for Claude agents have not been checked on a real agent.
+- **A codex or opencode agent is tested with fakes, plus one real smoke test.** A real codex and a real opencode agent have each been started in a Rex tab, told one line and closed; the loop has not run one end to end, and the two token limits for Claude agents have not been checked on a real agent.
 - **Foreman watches and configures; it does not steer.** Starting the loop, sending a message to an agent, the chat with a main session, the plan flow and releases are not built. [apps/foreman/ROADMAP.md](apps/foreman/ROADMAP.md) is the list of what has to work, with what is done.
 - The merge gate, the dash rule and the source paths (`apps/`, `packages/`) carry my own conventions. [docs/SETUP.md](docs/SETUP.md), step 5, says where to change them.
 
