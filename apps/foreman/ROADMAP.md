@@ -8,6 +8,13 @@ Last checked against `main` on 2026-12-05.
 
 One place above the loop. You say what to build or fix and you decide what only you can decide. The app talks to the agents for you and comes back only when it needs you. You should not have to read an orchestrator's scroll to find out where things stand.
 
+Two things on screen carry that:
+
+- **The overview** says what is happening at a high level.
+- **The main session** is the one place you steer, chat and answer the loop's questions.
+
+The orchestrator, the implementers and the reviewers are below that line. They are too low level to be your attention. You can open one to watch it work, and that is all: the app gives you no place to type to them.
+
 ## Where it is today
 
 Foreman watches a loop and edits who runs each role. It cannot start a loop, send a message, hold a chat or filter anything for a main session. Those are the next three groups below.
@@ -18,6 +25,7 @@ Foreman watches a loop and edits who runs each role. It cannot start a loop, sen
 - [x] "Needs you" first: a PR only you may merge, an escalation, a stall.
 - [x] Tickets in flight, each ticket's own log lines, the whole log.
 - [x] The same overview as text (`--status`) for a script or an agent.
+- [ ] Open an agent to watch it. Done when, from a ticket, one key shows that agent's session as it works, whichever harness runs it (claude, codex or opencode), and another key goes back. Read only: nothing typed in the app reaches the agent.
 - [ ] How long each item has waited. Done when a waiting ticket shows its age. Blocked today: the log has times and no dates.
 - [ ] Proven beside a real loop. Done when the app has run next to a live driver for a full batch and what it showed matched GitHub.
 
@@ -29,17 +37,17 @@ Foreman watches a loop and edits who runs each role. It cannot start a loop, sen
 - [ ] A real codex and a real opencode agent started by the loop. Done when each has run one ticket to a merged PR. Today both are started by `agent.sh` in a Rex tab in a smoke test (`docs/verification/open-tab-codex-opencode.md`); the loop has not run either to a merged PR.
 - [ ] Most agents at once, review rounds before a person, and what counts as a one-way door, as settings. Done when they are rows in Config and the driver obeys them.
 
-## 3. Steer from the app
+## 3. What the main session stands on
 
-Nothing in this group is built.
+Nothing in this group is built. These are the actions the main session needs under it, not screens for steering agents by hand.
 
 - [ ] Start and stop a project's loop. Done when one key starts the orchestrator through the kit's own start script, the Overview shows it running, and one key stops it.
-- [ ] Send a message to an agent. Done when a line typed on a ticket reaches that ticket's agent through `agent.sh tell` and the send shows in the log.
+- [ ] The app can pass a line down. Done when the app can send a line to a project's orchestrator, or through it to a ticket's agent, with `agent.sh tell`, and the send shows in the log. The main session uses this. There is no box for you to type to an agent.
 - [ ] Answer from "Needs you". Done when a waiting item can be merged, sent back with a note, or opened in the browser from its row.
 
 ## 4. Main session and less noise
 
-Nothing in this group is built. It is the part that makes the app more than a viewer.
+Nothing in this group is built. This is the main goal: with the overview, it is where your attention goes.
 
 - [ ] A chat pane. Done when there is a view where you type to one main session and read its answers, and it stays open while you move between projects.
 - [ ] The main session sends work down. Done when "fix the tag filter in notes-app" typed in chat becomes a request to that project's orchestrator, with no terminal switch.
@@ -102,4 +110,4 @@ Nothing in this group is built or designed in detail.
 
 ## Order
 
-Group 3 first, since a main session needs a way to start a loop and to send a message. Then group 4, then group 5. The open boxes in groups 1 and 2 fit in beside them. Group 6 can come any time after group 3, since it needs only a way to run a command from the app. Group 7 waits until one machine is not enough.
+Group 3 first, and only as far as group 4 needs it: a main session needs a way to start a loop and to pass a line down. Then group 4, which is the point of the app, then group 5. The open boxes in groups 1 and 2 fit in beside them. Group 6 can come any time after group 3, since it needs only a way to run a command from the app. Group 7 waits until one machine is not enough.
