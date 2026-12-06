@@ -25,7 +25,7 @@ Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Fakes stand in for `rex`, `tm
 | A handoff file already there is never reused: each start reserves a new name | `a_handoff_file_already_there_is_never_reused` (session.rs) | pass |
 | Next `S` allowed after (a): the terminal refused, no pane | `a_start_the_terminal_refused_is_allowed_again` | pass |
 | Next `S` allowed after (a): the terminal command ran but refused before creating anything (no tmux server at the socket, no Rex server) | `a_start_the_terminal_refused_before_creating_anything_is_allowed_again` | pass |
-| The adapters tell a refusal before creation from an uncertain error: tmux `error connecting to` and Rex `no Rex server is running at` are refusals of a new tab, other errors are unknown; a dead tmux pane is exited, a missing row is gone, a malformed row is unknown; for a recorded pane, a tmux socket that cannot be reached (`error connecting to`) is unknown and only `no server running on` is gone | `a_terminal_that_refused_before_creating_anything_is_told_apart` (session.rs, fake `tmux` and `rex`); real tmux: `real_tmux_refusal_and_an_exited_pane_are_told_apart` (session.rs, ignored, run below) | pass |
+| The adapters tell a refusal before creation from an uncertain error: tmux `error connecting to` and Rex `no Rex server is running at` are refusals of a new tab, other errors are unknown; a dead tmux pane is exited, a missing row is gone, a malformed row is unknown; for a recorded pane, a tmux socket that cannot be reached (`error connecting to` or `no server running on`) is unknown, not gone | `a_terminal_that_refused_before_creating_anything_is_told_apart` (session.rs, fake `tmux` and `rex`); real tmux: `real_tmux_refusal_and_an_exited_pane_are_told_apart` (session.rs, ignored, run below) | pass |
 | A launch is published only once its pid has a start time and holds the pane; a failed process lookup with the pane present closes the pane and frees the slot | `a_start_whose_process_cannot_be_looked_up_is_not_published` | pass |
 | The same, when the pane cannot be confirmed gone: held | `a_start_whose_process_and_pane_cannot_be_settled_stays_held` | pass |
 | A process that shows up before the deadline is published with its start time | `a_process_seen_before_the_deadline_is_published_with_its_start_time` | pass |
@@ -54,6 +54,9 @@ Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Fakes stand in for `rex`, `tm
 | A retained tmux pane whose orchestrator exited with our pid is kept, distinct from a missing pane, and shown as `orchestrator ended, tab left open`; `X` closes it against that pid | `an_exited_orchestrator_shows_as_ended_and_x_closes_its_retained_pane` | pass |
 | `X` leaves a retained pane alone once it no longer holds the recorded pid | `x_leaves_a_retained_pane_that_no_longer_holds_the_recorded_pid` | pass |
 | `S` treats an exited orchestrator as ended and starts | `start_treats_an_exited_orchestrator_as_ended` | pass |
+| A tmux server that cannot be reached keeps the launch while its orchestrator pid still has its recorded start time, and Start stays refused | `an_unreachable_tmux_server_keeps_a_launch_whose_orchestrator_still_runs` | pass |
+| A tmux server that cannot be reached, with `ps` giving no answer at all, keeps the launch | `an_unreachable_tmux_server_with_no_answer_from_ps_keeps_the_launch` | pass |
+| A tmux server that cannot be reached retires the launch only on independent evidence: its orchestrator pid is gone, or now has another start time | `an_unreachable_tmux_server_retires_a_launch_whose_orchestrator_is_gone` | pass |
 | An exited tmux pane with another pid is retired | `an_exited_tmux_pane_with_another_pid_is_retired` | pass |
 | A close that fails says why | `stop_reports_a_close_that_fails` | pass |
 | The noted driver alive 10 s later | `stop_says_when_the_driver_still_runs` | pass |
@@ -75,8 +78,8 @@ Command: env -u BOARD_OWNER -u BOARD_OWNER_KIND -u BOARD_NUMBER scripts/test.sh
 Exit: 0
 Output:
 ```text
-running 82 tests
-test result: ok. 78 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 3.09s
+running 85 tests
+test result: ok. 81 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 3.07s
 
 ok   scripts/test-agent-guard.sh
 ok   scripts/test-board.sh
@@ -100,9 +103,9 @@ The `env -u` is there because `scripts/test-board.sh` fails 10 of its checks whe
 
 Each tmux test runs its own tmux server on a socket in a temp dir, detached, so no window reaches the desktop, and kills that server at the end.
 
-`real_tmux_closes_a_pane_only_while_it_holds_the_expected_pid` opens a pane, respawns it (the same pane id with a new pid), and asks `RealSys` to close it expecting the old pid: the pane stays. Expecting the new pid closes it, and the `base` window is left alone. Once the server is gone, the pane reads as gone.
+`real_tmux_closes_a_pane_only_while_it_holds_the_expected_pid` opens a pane, respawns it (the same pane id with a new pid), and asks `RealSys` to close it expecting the old pid: the pane stays. Expecting the new pid closes it, and the `base` window is left alone. Once the server is killed, the pane reads as unknown, not gone: the tmux error alone is not evidence.
 
-`real_tmux_refusal_and_an_exited_pane_are_told_apart` calls `RealSys::open_tab` against a socket with no server: tmux refuses before creating anything, and the start reads as refused. It then runs `sleep 1` in a pane with `remain-on-exit` on. While it runs the pane is here with its pid. With the socket moved aside the pane is unknown, not gone, and once the socket is put back the same pane answers. Once the command exits the pane is exited with the same pid, not gone; a close against another pid leaves it, and a close against its pid leaves it gone. After the server is killed with its socket left, tmux says `no server running on` and the pane is gone; with the socket removed too it is unknown.
+`real_tmux_refusal_and_an_exited_pane_are_told_apart` calls `RealSys::open_tab` against a socket with no server: tmux refuses before creating anything, and the start reads as refused. It then runs `sleep 1` in a pane with `remain-on-exit` on. While it runs the pane is here with its pid. With the socket moved aside the pane is unknown, not gone. With a non-listening Unix socket left at the recorded path, tmux says `no server running on ...` and the pane is still unknown, while the live server on the moved socket still lists the same pane and pid. Once the socket is put back the same pane answers. Once the command exits the pane is exited with the same pid, not gone; a close against another pid leaves it, and a close against its pid leaves it gone. After the server is killed with its socket left, and with the socket removed too, the pane is unknown.
 
 `real_tmux_starts_and_stops_a_loop_on_a_private_server` drives the app by keys. The server's global environment holds a stale `BOARD_JSON` and `RUN_TICKETS_MODEL`. The kit's `orchestrator.sh` and `loop.py` are replaced by a script that records its environment and a `loop.py` that sleeps, so the driver is a real python process under the pane. The test presses `S`, polls until the start is done, refreshes until the driver counts as ours, reads the Overview line, then presses `X` and `y` and lists the server's windows.
 
@@ -113,28 +116,30 @@ Exit: 0
 Output:
 ```text
 running 4 tests
-test session::tests::real_processes_count_only_when_python_runs_the_loop_script ... loop 68844 dashed 68210 decoy 67966 other 67968 found [12308, 68210, 68844]
+test session::tests::real_processes_count_only_when_python_runs_the_loop_script ... loop 22940 dashed 22913 decoy 22893 other 22895 found [12308, 22913, 22940]
 overview with decoys only: None
-overview with the -- form: Some(68210)
+overview with the -- form: Some(22913)
 ok
-test session::tests::real_tmux_closes_a_pane_only_while_it_holds_the_expected_pid ... pane %1 pid 69147 respawned as 69155
-close expecting 69147: Here(Some(69155))
-close expecting 69155: Gone
+test session::tests::real_tmux_closes_a_pane_only_while_it_holds_the_expected_pid ... pane %1 pid 22969 respawned as 22977
+close expecting 22969: Here(Some(22977))
+close expecting 22977: Gone
 windows: base:zsh
-no server: Gone
+no server: Unknown
 ok
-test session::tests::real_tmux_refusal_and_an_exited_pane_are_told_apart ... missing socket: Refused("error connecting to /var/folders/4d/v0l0kswj3275f4kcb5ybpbv80000gp/T/foreman-sess-67964-tmux-states/none.sock (No such file or directory)")
-pane %1 running: Here(Some(69194))
+test session::tests::real_tmux_refusal_and_an_exited_pane_are_told_apart ... missing socket: Refused("error connecting to /var/folders/4d/v0l0kswj3275f4kcb5ybpbv80000gp/T/foreman-sess-22771-tmux-states/none.sock (No such file or directory)")
+pane %1 running: Here(Some(23004))
 socket moved aside: Unknown
-socket put back: Here(Some(69194))
-after its command exited: Exited(69194)
-closed against pid 69195: Ok(Exited(69194))
-closed against pid 69194: Ok(Gone)
-server killed, socket left: Gone
+stale socket at the path: Unknown (no server running on /var/folders/4d/v0l0kswj3275f4kcb5ybpbv80000gp/T/foreman-sess-22771-tmux-states/t.sock)
+the live server on the moved socket: Here(Some(23004))
+socket put back: Here(Some(23004))
+after its command exited: Exited(23004)
+closed against pid 23005: Ok(Exited(23004))
+closed against pid 23004: Ok(Gone)
+server killed, socket left: Unknown
 socket removed: Unknown
 ok
-test tests::real_tmux_starts_and_stops_a_loop_on_a_private_server ... launch Some(Launch { project: "demo", terminal: Tmux { socket: "/var/folders/4d/v0l0kswj3275f4kcb5ybpbv80000gp/T/foreman-tk1-67964-real-tmux/tmux.sock" }, pane: "%1", pid: 70205, start_time: "Sun Dec  6 10:40:49 2026", config_source: "built-in defaults", ours_seen: true })
-ours Some(70212)
+test tests::real_tmux_starts_and_stops_a_loop_on_a_private_server ... launch Some(Launch { project: "demo", terminal: Tmux { socket: "/var/folders/4d/v0l0kswj3275f4kcb5ybpbv80000gp/T/foreman-tk1-22771-real-tmux/tmux.sock" }, pane: "%1", pid: 23409, start_time: "Sun Dec  6 10:50:27 2026", config_source: "built-in defaults", ours_seen: true })
+ours Some(23419)
 stop: tab closed
 windows before stop:
 base:zsh
@@ -144,7 +149,7 @@ base:zsh
 
 ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 78 filtered out; finished in 4.29s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 81 filtered out; finished in 4.43s
 ```
 Verdict: GREEN
 
