@@ -2,7 +2,7 @@
 
 Spec: `docs/specs/SPEC-001-steer-loop-from-app.md`, ticket TK-1 (Bind, Start, Stop, driver line).
 
-Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Fakes stand in for `rex`, `tmux`, `ps` and claude (`FakeSys` in `apps/foreman/src/session.rs`). No real Rex or tmux tab was opened for this proof: see "Not covered".
+Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Fakes stand in for `rex`, `tmux`, `ps` and claude (`FakeSys` in `apps/foreman/src/session.rs`). One run used real tmux on a private, detached server (below); no real Rex tab was opened: see "Not covered".
 
 | Contract bullet (SPEC-001 Verification) | Test in `apps/foreman/src/main.rs` | Result |
 |---|---|---|
@@ -35,6 +35,7 @@ Machine: macOS 27.0, rustc 1.100.0, cargo 1.100.0. Fakes stand in for `rex`, `tm
 | An open orchestrator with another live driver shows that driver | `an_open_orchestrator_with_another_live_driver_shows_that_driver` | pass |
 | `orchestrator starting` while reserved | `the_driver_line_shows_a_start_in_progress` | pass |
 | The three config sources recorded at start | `config_source_is_the_copy_then_the_kit_file_then_defaults` | pass |
+| Real tmux: `S` opens the window, the driver under it counts as ours, stale server values do not reach it, `X` closes only that window | `real_tmux_starts_and_stops_a_loop_on_a_private_server` (ignored by default, run below) | pass |
 | `TestBackend` screens of each new line and the stop prompt | `screens_for_the_pr` | pass |
 
 The Config line and `o` are TK-2 and TK-3.
@@ -67,6 +68,28 @@ Verdict: GREEN
 
 The `env -u` is there because `scripts/test-board.sh` fails 10 of its checks when `BOARD_*` is set in the caller's shell, as it is on this Mac. The same 10 fail on `origin/main` in a clean worktree, and none fail with the three unset. This PR does not touch it.
 
+## Real tmux run
+
+A private tmux server on its own socket, detached, so no window reaches the desktop. The server's global environment holds a stale `BOARD_JSON` and `RUN_TICKETS_MODEL`. The kit's `orchestrator.sh` and `loop.py` are replaced by a script that records its environment and a `loop.py` that sleeps, so the driver is a real process under the pane. The test starts with `S`, waits until the driver counts as ours, reads the Overview line, then presses `X` and `y` and lists the server's windows.
+
+Command: TMUX="$PWD/tmux.sock,0,0" cargo test --manifest-path apps/foreman/Cargo.toml real_tmux -- --ignored --nocapture
+Exit: 0
+Output:
+```text
+running 1 test
+launch Some(Launch { project: "demo", terminal: Tmux, pane: "%1", pid: 18846, start_time: "Sun Dec  6 09:36:58 2026", config_source: "built-in defaults", ours_seen: false })
+ours Some(18850)
+stop: tab closed
+windows after stop:
+base:zsh
+
+.
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.12s
+```
+Verdict: GREEN
+
+The test also asserts the line `orchestrator open, driver pid <n>` with the driver's pid, `BOARD_OWNER=acme` and `RUN_TICKETS_STATE_DIR` in the recorded environment, no `BOARD_JSON` and no `stale-model` there, the message `tab closed`, and no `demo orchestrator` window left.
+
 ## Negative control
 
 Break: start drops `RUN_TICKETS_CONFIG` (the line that adds it to the tab's variables is deleted). The copy says `copy-model`, the kit's `agents.toml` says `repo-model`; the fake claude under the real `orchestrator.sh` records `repo-model` and the test fails.
@@ -88,7 +111,8 @@ failures:
 
 test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 46 filtered out; finished in 0.35s
 
-error: test failed, to rerun pass `--bin foreman````
+error: test failed, to rerun pass `--bin foreman`
+```
 Verdict: RED, as expected
 
 Broke: sed -i.bak '/vars.insert("RUN_TICKETS_CONFIG"/d' apps/foreman/src/main.rs && rm apps/foreman/src/main.rs.bak (changed: apps/foreman/src/main.rs). Restored with git checkout; the tree is clean and the test is green again (exit 0).
@@ -113,5 +137,5 @@ Broke: sed -i.bak '/vars.insert("RUN_TICKETS_CONFIG"/d' apps/foreman/src/main.rs
 
 ## Not covered
 
-- No real Rex or tmux tab was opened: doing so would put a window on the desktop of a machine a person is using. The real `rex window new`, `rex block inspect`, `rex block close`, `tmux new-window` and `tmux kill-pane` calls are untested here, and so is the shape of the JSON `rex window new --json` prints (the parser takes the first `focused_block_id` or `block_id`). TK-4's live run covers them.
+- No real Rex tab was opened: Rex has no private detached server, so a tab would reach the desktop of a machine a person is using. The real `rex window new`, `rex block inspect` and `rex block close` calls are untested here, and so is the shape of the JSON `rex window new --json` prints (the parser takes the first `focused_block_id` or `block_id`). See "Needs a human" in the PR.
 - Whether the started driver counts as ours, and whether closing the tab ends it, are the spec's open questions for TK-4.

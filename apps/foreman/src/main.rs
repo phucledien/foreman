@@ -1240,6 +1240,59 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
     }
 
     #[test]
+    #[ignore]
+    fn real_tmux_starts_and_stops_a_loop_on_a_private_server() {
+        let dir = temp("real-tmux");
+        let p = repo_project(&dir, "demo");
+        let skill = p.repo.as_ref().unwrap().join(data::SKILL);
+        std::fs::write(skill.join("loop.py"), "import time\ntime.sleep(120)\n").unwrap();
+        std::fs::write(skill.join("orchestrator.sh"), "#!/bin/bash\nenv > \"$RUN_TICKETS_STATE_DIR/env.txt\"\npython3 \"$(dirname \"$0\")/loop.py\"\n").unwrap();
+        let Some(socket) = std::env::var("TMUX").ok().and_then(|t| t.split(',').next().map(PathBuf::from)).filter(|s| !s.exists()) else {
+            println!("set TMUX to the path of a socket that does not exist yet");
+            return;
+        };
+        let tmux = |args: &[&str]| std::process::Command::new("tmux").arg("-S").arg(&socket).args(args).output().unwrap();
+        assert!(tmux(&["new-session", "-d", "-s", "base", "-x", "80", "-y", "20"]).status.success());
+        tmux(&["set-environment", "-g", "BOARD_JSON", "stale.json"]);
+        tmux(&["set-environment", "-g", "RUN_TICKETS_MODEL", "stale-model"]);
+        let server = String::from_utf8_lossy(&tmux(&["display-message", "-p", "#{pid}"]).stdout).trim().to_string();
+        let mut env = test_env(&dir);
+        env.rex_session = None;
+        let value = format!("{},{server},0", socket.display());
+        env.tmux = Some(value.clone());
+        env.parent.insert("TMUX".into(), value);
+        env.parent.insert("PATH".into(), std::env::var("PATH").unwrap_or_default());
+        let mut app = App::with(vec![p], env, Arc::new(session::RealSys::new()));
+        app.start_and_wait();
+        let launch = app.launch.clone();
+        assert!(launch.is_some(), "{}", app.message);
+        let mut ours = None;
+        for _ in 0..100 {
+            ours = app.ours_driver(app.launch.as_ref().unwrap());
+            if ours.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let state = app.current().unwrap().state_dir.clone();
+        let seen = std::fs::read_to_string(state.join("env.txt")).unwrap_or_default();
+        let line = screen(&mut app);
+        press_key(&mut app, KeyCode::Char('X'));
+        press_key(&mut app, KeyCode::Char('y'));
+        let windows = String::from_utf8_lossy(&tmux(&["list-windows", "-a", "-F", "#{session_name}:#{window_name}"]).stdout).to_string();
+        tmux(&["kill-server"]);
+        let _ = std::fs::remove_file(&socket);
+        println!("launch {launch:?}\nours {ours:?}\nstop: {}\nwindows after stop:\n{windows}", app.message);
+        assert!(ours.is_some(), "no driver of ours seen");
+        assert!(line.contains(&format!("orchestrator open, driver pid {}", ours.unwrap())), "{line}");
+        assert!(seen.contains("BOARD_OWNER=acme") && seen.contains("RUN_TICKETS_STATE_DIR="), "{seen}");
+        assert!(!seen.contains("BOARD_JSON") && !seen.contains("stale-model"), "{seen}");
+        assert_eq!(app.message, "tab closed");
+        assert!(!windows.contains("demo orchestrator"), "{windows}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn rex_json_names_the_new_block() {
         let v: serde_json::Value = serde_json::from_str(r#"{"window_id":"window:1","label":"demo orchestrator","focused_block_id":"block:7","layers":[{"blocks":[{"block_id":"block:7"}]}]}"#).unwrap();
         assert_eq!(session::block_of(&v).as_deref(), Some("block:7"));
