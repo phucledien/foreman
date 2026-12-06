@@ -46,7 +46,9 @@ slate: 6 need you, 0 in flight, no driver
   SL-49 pr #131 needs you: escalate
 ```
 
-The app read the live driver and its two in-flight tickets. The Overview and the two key results are saved whole:
+The app read the live driver and its two in-flight tickets. The live loop also started this ticket's own implementer with `RUN_TICKETS_CONFIG` set to the owner's copy, and that agent runs `opencode/deepseek-v4.1-flash-free`, the copy's implementer model; the kit's `agents.toml` names `claude`/`claude-opus-5-5` for the implementer. So a live agent reads the copy. This loop was started by the orchestrator, not by `S`, so it does not stand in for the `S`-started check above.
+
+The Overview and the two key results are saved whole:
 
 | Shot | File | Shows |
 |---|---|---|
