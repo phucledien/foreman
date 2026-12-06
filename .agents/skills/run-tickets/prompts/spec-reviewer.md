@@ -21,7 +21,7 @@ What blocks. A CHANGES verdict is only for a finding of one of these kinds:
 - a "Done when" item of the spec issue, or a point the checks above require (a pinned bullet true to its source, a ticket row buildable and checkable from the contract, a runnable verification), is not met;
 - a bug reachable in normal use: a contract that, built as written, would fail a user or a build ticket in normal use;
 - a broken repo rule (AGENTS.md, the template, the docs it names);
-- an unproven or invented claim pinned as contract.
+- an unproven or invented claim presented as fact anywhere in the draft: a pinned value, a measurement, or a test result or other evidence under Verification.
 Everything else, such as an edge case that needs an unusual setup or a hardening idea, goes under a "Notes (non-blocking)" heading and does not change the verdict. When every finding is a note, the verdict is APPROVE. No style preferences, in either list.
 
 A question only the owner can settle (a waiver of an approved spec, scope, a decision the draft does not list under Owner decisions) goes once under a "For the owner" heading, with your recommendation. It does not block the verdict, and you do not raise it again in a later round. A change to what an approved spec pinned that the draft hides in the contract instead of listing it under Owner decisions is still a finding under check 3.
