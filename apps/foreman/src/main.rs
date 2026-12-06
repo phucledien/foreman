@@ -244,7 +244,7 @@ impl App {
             return;
         }
         if self.unsaved() {
-            self.message = "the config has changes that are not saved: s saves them, u drops them".into();
+            self.message = "the config is not saved: s saves it, u drops it".into();
             return;
         }
         let Some(repo) = p.repo.as_deref().map(absolute) else {
@@ -686,7 +686,7 @@ impl App {
         }
         if self.unsaved() && matches!(key.code, KeyCode::Char('q' | 'p') | KeyCode::Tab) {
             self.view = 3;
-            self.message = "the config has changes that are not saved: s saves them, u drops them".into();
+            self.message = "the config is not saved: s saves it, u drops it".into();
             return true;
         }
         match key.code {
@@ -2154,8 +2154,8 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
         let (dir, mut app, _) = started("shot-unconfirmed", &|sys| sys.cfg.lock().unwrap().start_known = false);
         keep(&next("start-process-unconfirmed"), "start failed: no process confirmed, the tab is closed", &mut app);
         let _ = std::fs::remove_dir_all(&dir);
-        let (dir, mut app, _) = started("shot-refused", &|sys| sys.cfg.lock().unwrap().refuse = Some("error connecting to /tmp/t.sock (No such file or directory)".into()));
-        keep(&next("start-terminal-refused"), "start failed: error connecting to /tmp/t.sock", &mut app);
+        let (dir, mut app, _) = started("shot-refused", &|sys| sys.cfg.lock().unwrap().refuse = Some("error connecting to /tmp/t (No such file or directory)".into()));
+        keep(&next("start-terminal-refused"), "start failed: error connecting to /tmp/t (No such file or directory)", &mut app);
         let _ = std::fs::remove_dir_all(&dir);
         let (dir, mut app, _) = started("shot-reply-unknown", &|sys| sys.cfg.lock().unwrap().reply = Some("Error: request timed out".into()));
         keep(&next("start-reply-unknown-held"), "start failed: cannot confirm the tab is gone", &mut app);
