@@ -59,6 +59,7 @@ pub struct App {
     pub pending_stop: bool,
     pub ours: Option<u32>,
     pub matched: Option<u32>,
+    pub recorded: Option<Launch>,
     pub live: Option<Live>,
     tx: Sender<(String, HashMap<String, String>)>,
     rx: Receiver<(String, HashMap<String, String>)>,
@@ -147,6 +148,7 @@ impl App {
             pending_stop: false,
             ours: None,
             matched: None,
+            recorded: None,
             live: None,
             tx,
             rx,
@@ -208,7 +210,7 @@ impl App {
     }
 
     pub fn config_line(&self, p: &Project) -> Option<String> {
-        if let Some(l) = &self.launch
+        if let Some(l) = self.launch.as_ref().or(self.recorded.as_ref())
             && l.project == p.name
             && self.matched.is_some()
         {
@@ -362,6 +364,7 @@ impl App {
         let s = self.starting.take().unwrap();
         let _ = std::fs::remove_file(&s.pid_path);
         if let (Some(Opened::Pane(pane)), Some(pid), Some(start_time)) = (&in_time, s.pid, verified) {
+            self.recorded = None;
             self.launch = Some(Launch { project: s.project.clone(), terminal: s.terminal, pane: pane.clone(), pid, start_time, config_source: s.config_source, ours_seen: false });
             self.message = format!("started the loop for {}", s.project);
             self.observe();
@@ -476,7 +479,7 @@ impl App {
             Live::Open | Live::Exited => {}
             live => {
                 if live == Live::Ended {
-                    self.launch = None;
+                    self.retire_launch();
                     self.ours = None;
                     self.matched = None;
                 }
@@ -506,7 +509,7 @@ impl App {
         match after {
             Presence::Gone => {}
             Presence::Here(Some(pid)) | Presence::Exited(pid) if tmux && pid != l.pid => {
-                self.launch = None;
+                self.retire_launch();
                 self.ours = None;
                 self.matched = None;
                 self.message = "cannot confirm the tab this app started: nothing stopped".into();
@@ -521,7 +524,7 @@ impl App {
                 return;
             }
         }
-        self.launch = None;
+        self.retire_launch();
         self.ours = None;
         self.matched = None;
         if let Some((pid, Some(started))) = noted {
@@ -564,16 +567,22 @@ impl App {
     pub fn retire(&mut self) {
         self.live = self.launch.as_ref().map(|l| self.launch_state(l));
         if self.live == Some(Live::Ended) {
-            self.launch = None;
+            self.retire_launch();
             self.ours = None;
             self.matched = None;
             self.live = None;
         }
     }
 
+    fn retire_launch(&mut self) {
+        if let Some(l) = self.launch.take() {
+            self.recorded = Some(l);
+        }
+    }
+
     pub fn observe(&mut self) {
         self.retire();
-        self.matched = self.launch.as_ref().and_then(|l| self.ours_driver(l));
+        self.matched = self.launch.as_ref().or(self.recorded.as_ref()).and_then(|l| self.ours_driver(l));
         self.ours = self.matched.filter(|_| self.live == Some(Live::Open));
         if self.matched.is_some()
             && let Some(l) = &mut self.launch
@@ -2677,7 +2686,10 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
 
     fn shows(screen: &str, want: &str) -> bool {
         let squash = |t: &str| t.chars().filter(|c| !c.is_whitespace()).collect::<String>();
-        squash(screen).contains(&squash(want))
+        let rows: Vec<&str> = screen.lines().collect();
+        let Some(at) = rows.iter().position(|r| r.contains("Config: who runs each role")) else { return false };
+        let block: String = rows.iter().skip(at + 2).take_while(|r| !r.trim().is_empty()).copied().collect();
+        squash(&block) == squash(want)
     }
 
     fn config_screen(app: &mut App) -> String {
@@ -2824,13 +2836,45 @@ here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nexec python3 -c 'import sys; sys.pa
     }
 
     #[test]
+    fn a_driver_of_ours_that_outlives_stop_still_names_its_file() {
+        let (dir, mut app, sys) = config_app("cfg-after-stop", &|p| write_file(&kit_file(p), "[roles.reviewer]\nharness = \"codex\"\n"));
+        let want = format!("The running loop reads: {}", data::for_eyes(&kit_file(app.current().unwrap())));
+        press_key(&mut app, KeyCode::Char('X'));
+        press_key(&mut app, KeyCode::Char('y'));
+        assert_eq!(app.message, "driver pid 5000 still runs: stop it from a terminal");
+        assert!(app.launch.is_none());
+        app.projects[0].driver_pid = Some(5000);
+        app.observe();
+        assert_eq!(app.driver_state(app.current().unwrap()), DriverState::Other(5000));
+        assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some(want.as_str()));
+        let s = config_screen(&mut app);
+        assert!(shows(&s, &want), "{want}\n{s}");
+        press_key(&mut app, KeyCode::Char('X'));
+        assert_eq!(app.message, "cannot confirm the tab this app started: nothing stopped");
+        assert_eq!(sys.closed.lock().unwrap().len(), 1);
+        sys.add_proc(4242, None, "Mon Jan  1 00:00:09 2026", None, false);
+        app.observe();
+        assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some("which file this driver reads is not known"));
+        sys.add_proc(4242, None, "Mon Jan  1 00:00:00 2026", None, false);
+        sys.procs.lock().unwrap().remove(&5000);
+        app.projects[0].driver_pid = None;
+        app.observe();
+        assert_eq!(app.config_line(app.current().unwrap()), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn screens_for_config() {
         let shots = std::env::var("FOREMAN_SHOTS").ok().map(PathBuf::from);
         let keep = |name: &str, want: &str, app: &mut App| {
             assert_eq!(app.config_line(app.current().unwrap()).as_deref(), Some(want).filter(|w| !w.is_empty()), "{name}");
             press_key(app, KeyCode::Char('4'));
             let s = screen(app);
-            assert!(shows(&s, want), "{name} lacks {want}:\n{s}");
+            if want.is_empty() {
+                assert!(!s.contains("The running loop reads") && !s.contains("is not known") && !s.contains("no driver yet") && !s.contains("has ended"), "{name}:\n{s}");
+            } else {
+                assert!(shows(&s, want), "{name} lacks {want}:\n{s}");
+            }
             if let Some(dir) = &shots {
                 std::fs::create_dir_all(dir).unwrap();
                 std::fs::write(dir.join(format!("{name}.svg")), svg(app)).unwrap();
