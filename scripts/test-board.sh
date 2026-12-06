@@ -5,6 +5,9 @@
 #
 # Prints PASS or FAIL per case and a failures line. Exit 0 all pass, 1 any failed.
 set -uo pipefail
+for v in $(compgen -e); do
+    case "$v" in BOARD_*) unset "$v" ;; esac
+done
 here="$(cd "$(dirname "$0")" && pwd)"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
