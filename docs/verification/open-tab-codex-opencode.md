@@ -80,3 +80,54 @@ ok   .agents/skills/run-tickets/test-wait.sh
 Verdict: GREEN
 
 The `BOARD_*` variables were unset for that run because this session exports the loop's real board owner and number, and `scripts/test-board.sh` does not clear them, so its fixture cache keys do not match. With them unset, the suite is green.
+
+## Review round 1: tmux pane identity
+
+A tmux pane handle now records the tmux server pid and socket with the pane id. A start whose split or window fails exits non-zero and stops the background run; close only kills a pane on the server it recorded, keeps the record when the server changed, and refuses an empty pane id. A reviewer split beside its implementer gets a pane title shown on the pane border.
+
+Command: bash .agents/skills/run-tickets/test-agent.sh
+Exit: 0
+Output:
+PASS  tmux --beside: a split that fails fails the start
+PASS  tmux --beside: the failed start left no agent process
+PASS  tmux --beside: the failed start left no pid record
+PASS  tmux --beside: the failed start left the target pane open
+PASS  tmux --beside: a split that fails fails a Claude start too
+PASS  tmux --beside: the failed Claude start left the target pane open
+PASS  tmux close: a handle closes on the server that holds its pane
+PASS  tmux close: the pane on the recorded server is gone
+PASS  tmux close: the same pane id on another server is left open
+PASS  tmux close: a pane whose server record does not match is left open
+PASS  tmux close: the cleanup record is kept for a retry
+PASS  tmux close: a retry with the right record closes the pane
+PASS  rex start: the board settings go to the pane
+PASS  rex start: no board setting, none passed
+failures: 0
+Verdict: GREEN
+
+Command: bash .agents/skills/run-tickets/test-agent.sh
+Exit: 1
+Output:
+PASS  tmux close: exit 0
+PASS  tmux close: the pane is killed, its window stays with the other pane
+PASS  tmux close: the last pane: exit 0
+PASS  tmux close: the last pane takes its window with it
+PASS  tmux close: closing it again, already gone: exit 0
+PASS  tmux close: a pane agent.sh did not start: exit 1
+PASS  tmux close: that pane is left open
+PASS  tmux close: a handle agent.sh did not start that is gone already: exit 0
+PASS  tmux close: an empty pane id is refused
+PASS  tmux close: an empty pane id kills nothing
+PASS  tmux close: a record from another server: exit 1, nothing closed
+PASS  tmux close: the pane now under that id is left open
+PASS  tmux close: a pane whose server is gone: exit 0
+FAIL  tmux close: a handle closes on the server that holds its pane
+FAIL  tmux close: the pane on the recorded server is gone
+FAIL  tmux close: the same pane id on another server is left open
+PASS  tmux close: a pane whose server record does not match is left open
+PASS  tmux close: the cleanup record is kept for a retry
+PASS  tmux close: a retry with the right record closes the pane
+failures: 3
+Verdict: RED, as expected
+
+Broke: `close_pane` in `.agents/skills/run-tickets/agent.sh` ran `tmux kill-pane` on whatever server the command reached instead of `tmux -S <recorded socket> kill-pane`. The test closed a handle while the default tmux pointed at a second server holding the same pane id: the pane on the second server was killed and the recorded one stayed open. Restored with git checkout; the tree is clean and the test is green again (exit 0).
