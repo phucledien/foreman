@@ -131,3 +131,70 @@ failures: 3
 Verdict: RED, as expected
 
 Broke: `close_pane` in `.agents/skills/run-tickets/agent.sh` ran `tmux kill-pane` on whatever server the command reached instead of `tmux -S <recorded socket> kill-pane`. The test closed a handle while the default tmux pointed at a second server holding the same pane id: the pane on the second server was killed and the recorded one stayed open. Restored with git checkout; the tree is clean and the test is green again (exit 0).
+
+## Review round 2: stale panes, retryable close, reused handles
+
+`--beside` now fails the start when its pane is gone or on another tmux server, for codex, opencode and Claude. Close takes a failed tmux pane listing or a failed Rex block lookup as "try again" (exit 1, record kept), not as gone. A native Claude `tmux:%N` handle is routed to the server that started it, preferring the current server when two servers issued the same id. A Claude split beside a Claude agent keeps its old presentation; only a codex or opencode split gets the label and border.
+
+Command: bash .agents/skills/run-tickets/test-agent.sh
+Exit: 0
+Output:
+PASS  rex close: a block lookup that fails is not taken as gone
+PASS  rex close: after a failed lookup the record and the pane are kept
+PASS  rex close: a retry once the lookup works closes the pane
+PASS  tmux --beside: a Claude reviewer beside a Claude implementer keeps the default pane title
+PASS  tmux --beside: a Claude split leaves the window's pane borders as they were
+PASS  tmux close: a record from another server: exit 1, nothing closed
+PASS  tmux --beside: a stale pane fails a codex start
+PASS  tmux --beside: a stale pane opens no window of its own
+PASS  tmux --beside: a stale pane starts no agent
+PASS  tmux --beside: a stale pane fails a Claude start
+PASS  tmux --beside: a stale pane opens no Claude window
+PASS  tmux close: a pane lookup that fails is not taken as gone
+PASS  tmux close: after a failed lookup the record and the pane are kept
+PASS  tmux close: a retry once the lookup works closes the pane
+PASS  tmux close: the same pane id on another server is left open
+PASS  tmux --beside: a pane on another server fails the start
+PASS  tmux --beside: a pane on another server opens no window of its own
+PASS  tmux --beside: a pane on another server starts no agent
+PASS  tmux: a second server gives a Claude agent the same pane handle
+PASS  tmux busy: a live Claude agent whose handle another server reused is not gone
+PASS  tmux busy: the other server's agent under that handle is not gone either
+PASS  tmux close: a reused Claude handle closes on this server
+PASS  tmux close: the other server's pane with that id is left open
+PASS  tmux close: the other server closes its own agent
+PASS  tmux close: the other server's pane is gone then
+failures: 0
+Verdict: GREEN
+
+Each break below was applied alone to `.agents/skills/run-tickets/agent.sh`, the test run, and the file restored with git checkout.
+
+Command: bash .agents/skills/run-tickets/test-agent.sh
+Exit: 1
+Output:
+FAIL  tmux --beside: a stale pane fails a codex start
+FAIL  tmux --beside: a stale pane opens no window of its own
+FAIL  tmux --beside: a stale pane starts no agent
+FAIL  tmux --beside: a stale pane fails a Claude start
+FAIL  tmux --beside: a stale pane opens no Claude window
+FAIL  tmux --beside: a pane on another server fails the start
+FAIL  tmux --beside: a pane on another server opens no window of its own
+FAIL  tmux --beside: a pane on another server starts no agent
+failures: 8
+FAIL  tmux close: a pane lookup that fails is not taken as gone
+FAIL  tmux close: after a failed lookup the record and the pane are kept
+FAIL  tmux close: a retry once the lookup works closes the pane
+failures: 3
+FAIL  rex close: a block lookup that fails is not taken as gone
+FAIL  rex close: after a failed lookup the record and the pane are kept
+FAIL  rex close: a retry once the lookup works closes the pane
+failures: 3
+FAIL  tmux close: this server's pane is gone
+FAIL  tmux close: the other server's pane with that id is left open
+failures: 2
+FAIL  tmux --beside: a Claude reviewer beside a Claude implementer keeps the default pane title
+FAIL  tmux --beside: a Claude split leaves the window's pane borders as they were
+failures: 2
+Verdict: RED, as expected
+
+Broke, in order: `open_agent` ignoring a `resolve_beside` failure (8 failures); `tmux_panes_at` taking any failed listing as an empty server (3); `close_pane` taking any failed `rex block inspect` as gone (3); `tmux_record` always taking the newest record for a handle (2); `open_agent` labelling a Claude split (2). Restored each time; the tree is clean and the test is green again (exit 0).

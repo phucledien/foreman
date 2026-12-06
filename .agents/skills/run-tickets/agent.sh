@@ -9,7 +9,8 @@
 #       in the branch's worktree, on the harness (claude, codex or opencode) and the
 #       model that agents.toml names for the role (agents.py; the file lists the
 #       environment names that override it for one run).
-#       Prints a handle for the agent. With --beside the agent opens next to that one.
+#       Prints a handle for the agent. With --beside the agent opens next to that one;
+#       a --beside pane that is gone or on another tmux server fails the start.
 #   agent.sh tell <handle> <message>
 #       gives <message> to a waiting agent. Nothing is sent, and it exits 1, while the
 #       agent works or shows a dialog; it exits 3 when the agent is gone.
@@ -21,7 +22,8 @@
 #       left there; in tmux it kills the pane; in plain mode it stops the background
 #       session if one runs. Exit 0 when the agent is gone afterwards, also when it was
 #       gone already; exit 1, with nothing closed, for a handle agent.sh did not start
-#       (it keeps a list of the handles it printed).
+#       (it keeps a list of the handles it printed); exit 1, with the record kept, when
+#       its pane could not be looked up or closed, so close can be run again.
 #   agent.sh --help
 #
 # The tool is RUN_TICKETS_TOOL when set, else found from the environment:
